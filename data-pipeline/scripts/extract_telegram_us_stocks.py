@@ -31,6 +31,8 @@
 
 국내에만 있는 나머지 규칙(compound_key·modifier_context·우선주)은 안 쓴다.
 전부 한국 상장사 이름의 생김새에서 나온 규칙이라 미국 종목엔 걸릴 자리가 없다.
+한 글자 이름 규칙(notation_context · 국내 `원`)도 안 쓴다. 이쪽 한 글자 표기는 `델` 하나이고 홀로 서는 낱말이 아니라서
+위 2번의 양쪽 경계로 갈린다(근거는 config/stock_extraction.py 결 ⑨ 의 '미장 짝').
 
 실행:
     cd data-pipeline && source .venv/bin/activate

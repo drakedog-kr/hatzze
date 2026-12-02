@@ -1604,3 +1604,128 @@ def test_loews_ticker_is_ignored_by_scan():
     from config.us_stock_extraction import SCAN_IGNORE, US_NAMES
 
     assert "L" in SCAN_IGNORE and "L" not in US_NAMES.values() and US_NAMES["로우스"] == "LOW"
+
+
+# ── 2026-12-02: 한 글자 이름 원(205500) — 종목을 표기한 자리에서만 인정한다 ─────────────────────────
+# 넥써쓰의 새 상호 `원` 이 사전에 들어온 날(12-01 저녁) 전 기록에 태그 82,930건이 붙었다. 유령 사례는 코퍼스의 실제 문장이고,
+# 진짜 사례는 옛 이름이 적힌 실제 틀에 새 이름을 넣은 것이다. 근거와 수치는 config/stock_extraction.py 결 ⑨.
+
+WON_DICT = {
+    "원": "205500", "원익QnC": "074600", "원익IPS": "240810", "원텍": "336570", "원준": "382840",
+    "SK하이닉스": "000660", "삼성전자": "005930",
+}
+
+
+def _won(text: str, aliases: bool = True) -> dict[str, tuple[str, str]]:
+    from config.stock_extraction import ALIASES
+
+    match_to_code = dict(WON_DICT)
+    method = {k: "dict" for k in match_to_code}
+    for alias, official in ALIASES.items() if aliases else ():
+        if official in WON_DICT and alias not in match_to_code:
+            match_to_code[alias] = WON_DICT[official]
+            method[alias] = "alias"
+    pattern, caseless = build_pattern(list(match_to_code))
+    return extract(text, pattern, match_to_code, method, set(match_to_code) & AMBIGUOUS_NAMES, caseless)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 더 긴 낱말의 앞 글자
+        "대형 원자로 4기에 맞먹는 전력",
+        "해외 원정 도박으로 구속",
+        "원전 4기에 맞먹는",
+        "대형 원자력발전소 4기",
+        "우호적인 환율과 금·구리 등 주요 원부재료 가격 안정화",
+        "원문보기",
+        "원화 약세",
+        # 띄어 쓴 금액 단위
+        "삼성전자는 3분기 매출 195조 원, 영업이익 107조4천억 원을 기록",
+        "2천만 달러(약 3조2천863억 원)를 기록했다고 발표했다.",
+        "예산으로 3조 9천억 원을 편성했다.",
+        "1만 원대",
+        # 부호 · 조사
+        "매출대비(%) : 13.68\n계약금액(원) : 18 억",
+        "원/달러 환율 1,377.3",
+        "[달러/원 환율 하방 압력 및 예상",
+        "원·달러 환율",
+        "세트 원가 부담으로 이익 7% 하락",
+        "단위: 원",
+        "달러, 원, 엔 모두 약세",
+        # 표기 자리와 닮았지만 아닌 꼴
+        "#원전 #SMR",
+        "#원/달러 1,400 돌파",
+        "[특징주]원·달러 환율 급등에 수출주 강세",
+        "[특징주]원전株, 체코 수주 기대에 강세",
+        "[연합뉴스] 원, 달러 대비 약세",
+        "기업명: 삼성전자(시가총액: 600조) A005930\n보고서명: 단일판매ㆍ공급계약체결\n계약금액 : 3조 원",
+        "코스닥(원)",
+    ],
+)
+def test_single_char_name_is_not_counted_in_running_text(text):
+    assert "205500" not in _won(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026.12.01 16:07:17\n기업명: 원(시가총액: 1,318억) A205500\n보고서명: 주요사항보고서(유상증자결정)",
+        "(코스닥)원 - 주식등의대량보유상황보고서(일반)\n보고자:대표이사",
+        "(코스닥) 원 - [기재정정]주요사항보고서",
+        "유형자산 양수 결정에 정규장 급등, 애프터마켓 하락\n\n원\n(205500)\n( -3.89% )\n장 마감 후 주주총회",
+        "• 하나투어 (039130) · 여행/레저 · 4,306억\n• 원 (205500) · 게임 · 1,456억",
+        "원(205500) 상장폐지 사유 해소",
+        "[실적속보]원, 올해 3Q 매출액 329억(+257%) 영업이익 -47.6억(적자전환) (연결)",
+        "[특징주] 원, 원스토어 합병 기대에 강세",
+        "#넥써쓰 (#원) #Game\n\n본사 부산 이전!!",
+        "#원 본사 부산 이전",
+    ],
+)
+def test_single_char_name_survives_in_notation_positions(text):
+    # 별칭 없이도 잡혀야 한다 — 새 이름만 적힌 글이 받는 자리다.
+    assert "205500" in _won(text.replace("넥써쓰", "옛이름"), aliases=False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "원(옛 넥써쓰) 대표는 지난 19일 부산시립미술관에서 열린 지스타 2026 기자간담회에서",
+        "[상호 변경 알림]\n- 넥써쓰 → 원",
+        "18. 넥써쓰 실적발표",
+        "[실적속보]넥써쓰, 올해 3Q 매출액 329억(+257%)",
+    ],
+)
+def test_old_company_name_is_an_alias_of_the_renamed_stock(text):
+    found = _won(text)
+    assert found["205500"] == ("넥써쓰", "alias")
+
+
+def test_single_char_name_in_a_schedule_list_is_the_known_miss():
+    # 일정 목록 · 기사 문장은 못 받는다. 같은 자리에 금액 단위가 놓여 자리로 못 가른다(결 ⑨ 주석의 '놓칠 몫').
+    assert "205500" not in _won("17. 고영 실적발표\n18. 원 실적발표\n19. 제주항공 실적발표", aliases=False)
+    assert "205500" not in _won("원과 원스토어의 본사를 부산으로 이전한다고 발표했다", aliases=False)
+
+
+def test_single_char_rule_leaves_longer_names_alone():
+    assert set(_won("(코스닥)원익QnC - 신규시설투자등\n원익IPS, 원텍 강세")) == {"074600", "240810", "336570"}
+    assert set(_won("193,200원, SK하이닉스는 1,045,000원")) == {"000660"}
+
+
+def test_renamed_stock_keeps_its_old_name_in_the_real_dictionary(monkeypatch):
+    import extract_telegram_stocks as ets
+
+    stocks = [{"code": "205500", "name": "원"}, {"code": "005930", "name": "삼성전자"}]
+    monkeypatch.setattr(ets, "load_all", lambda *_a, **_k: stocks)
+    match_to_code, method, _ambiguous = ets.load_dictionary(None)
+    assert match_to_code["원"] == "205500" and match_to_code["넥써쓰"] == "205500" and method["넥써쓰"] == "alias"
+
+
+def test_us_single_char_name_keeps_the_two_sided_boundary(us_tagger):
+    # 미장 짝은 일부러 다르게 둔다. 미장 사전의 한 글자 표기는 `델`(DELL) 하나이고, 홀로 서는 낱말이 아니라서 양쪽 경계만으로
+    # 갈린다(config 결 ⑨ 주석의 '미장 짝'). 표기 자리 규칙을 미장에 걸면 아래 문장 속 언급을 잃는다.
+    assert "DELL" in us_tagger("신고가를 가장 먼저 돌파한 게 서버 업체입니다. 델, HPE, 레노버")
+    assert "DELL" in us_tagger("델(+9.32%)과 HP엔터프라이즈(+3.02%)도 강세")
+    assert "DELL" in us_tagger("한편 델은 데이터센터 계획 지연으로")
+    assert "DELL" not in us_tagger("신형 모델 공개")
+    assert "DELL" not in us_tagger("델타항공 실적 발표")
