@@ -26,6 +26,8 @@
 거꾸로 합성어의 앞자리로 쓰이는 이름은 **뒤**에 띄어쓴 낱말까지 본다("나노 바나나" → 거부,
 prefix_context 참고).
 우선주(…우) 등 파생 종목은 사전에서 제외해 잡음을 줄인다.
+한 글자 이름(`원` 205500)은 낱말이 아니라 음절이라 위 규칙으로는 못 가른다. 거꾸로 시세 · 공시 · 특징주 틀이
+종목을 표기한 자리에서만 인정한다(`(코스닥)원 -` · `기업명: 원(` · `원(205500)`, notation_context 참고).
 
 상장 증권사 이름은 종목보다 **리포트 발행처 표기**로 훨씬 자주 나와 따로 본다
 (publisher_context 참고). 표기가 아니라 문장 속 화자(`…증권은 … 추산했다`)·거래 역할
@@ -67,6 +69,9 @@ from config.stock_extraction import (  # noqa: E402
     JOSA_HEAD,
     JOSA_TRAILING,
     NOT_MENTION_PHRASES,
+    NOTATION_HEADLINE_TAGS,
+    NOTATION_LABELS,
+    NOTATION_MARKET_TAGS,
     PREFIX_NAMES,
     HOUSE_GROUP_NAMES,
     MEDIA_NAMES,
@@ -118,6 +123,15 @@ CODE_ANNOTATION_RE = re.compile(r"\(\d{6}\)")
 # 태그 줄과 ⏰ 사이엔 줄바꿈이 있다(`레이, 배럴\n⏰ 2026-09-11`) — 공백을 뭉갠 표본으로 재고
 # 한 줄로 짜면 하나도 안 걸린다(2026-09-15 에 그렇게 한 번 헛돌았다).
 NEWSBOT_TAG_RE = re.compile(r"📰 \[[^\]\n]*\][^⏰]{0,300}⏰")
+
+# ── 종목 표기 자리(notation_context · config 결 ⑨) ───────────────────────────────────
+# 한 글자 이름은 이 자리에서만 인정한다. 낱말은 config 쪽 목록이 정한다(전 종목의 인정된 자리에서 센 닫힌 집합).
+# 이름 **바로 앞**만 본다 — 같은 줄 앞쪽 어딘가가 아니다(`기업명: 삼성전자 … 30조 원` 의 원은 값 자리가 아니다).
+NOTATION_LABEL_RE = re.compile(rf"(?:{'|'.join(map(re.escape, NOTATION_LABELS))})\s*[:：]\s*$")
+NOTATION_MARKET_RE = re.compile(rf"[(\[（](?:{'|'.join(map(re.escape, NOTATION_MARKET_TAGS))})[)\]）]\s?$")
+NOTATION_HEADLINE_RE = re.compile(rf"[(\[（](?:{'|'.join(map(re.escape, NOTATION_HEADLINE_TAGS))})[)\]）]\s?$")
+# 이름 앞으로 이만큼만 본다. 가장 긴 꼴(`기업명 : `)이 여섯 글자다.
+NOTATION_LOOKBACK = 24
 
 # ── 증권사 화자 자리(speaker_context · config.HOUSE_METHOD 주석) ──────────────────────
 # ① 역할 머리표 — 같은 줄에서 머리표 콜론 뒤 40자 안에 이름이 있다(`주관사 : 유진투자증권,미래에셋증권`).
@@ -347,6 +361,40 @@ def boundary_ok(text: str, start: int, end: int, is_ambiguous: bool) -> bool:
         #    `LG-엔비디아`·`피노-CNGR`(진짜 25건). 그 둘은 이름별 단서(config.HOMONYM_CUES 의
         #    DL·나노)로 막았다.
     return True
+
+
+def notation_context(text: str, start: int, end: int, code: str) -> bool:
+    """이 자리가 종목을 **표기**한 자리인가 — 시세 · 공시 · 특징주 틀이 이름을 적는 자리.
+
+    한 글자 이름에만 건다(config 결 ⑨). 한 글자는 낱말이 아니라 음절이라 본문 어디에나 있고(`원자로` · `3조 원` ·
+    `원/달러` · `계약금액(원)`), 뒤 경계를 조여도 띄어 쓴 금액 단위가 그대로 남는다. 그래서 거꾸로 건다 — 걸러 낼
+    자리를 찾지 않고, 종목으로 적은 것이 틀로 드러난 자리만 받는다.
+
+        ① 제 종목코드가 뒤따른다      `원(205500)` · `• 원 (205500) · 게임` · `원⏎(205500)⏎( +3.15% )`
+        ② 머리표의 값                 `기업명: 원(시가총액: 1,351억) A205500`
+        ③ 시장 꼬리표 바로 뒤          `(코스닥)원 - 주요사항보고서(유상증자결정)`
+        ④ 실적 · 특징주 꼬리표 + 쉼표  `[실적속보]원, 올해 3Q 매출액 329억`
+        ⑤ 해시태그                    `#넥써쓰 (#원) #Game`
+
+    이름 뒤에 글자가 붙으면 어느 꼴이든 거부한다. 조사도 안 받는다 — 표기 자리의 이름 뒤는 부호 · 공백 · 줄 끝이고,
+    조사를 받으면 `#원가` · `(코스닥)원은…` 같은 더 긴 낱말이 든다. ④ 가 쉼표를 요구하는 까닭은 꼬리표 뒤에 이름 말고
+    다른 말머리도 오기 때문이다(`[특징주]원·달러 환율 급등에 …`). 시장 꼬리표 뒤는 공시 봇 틀이라 이름만 온다.
+
+    ⚠️ 문장 속 언급(`원과 원스토어의 본사를`) · 일정 목록(`18. 원 실적발표`) · 쉼표 나열은 못 받는다. 같은 자리에
+       금액 단위와 통화 이름이 놓인다(`달러, 원, 엔`). 옛 이름으로 적힌 글로 가늠하면 셋 중 하나꼴이다(config 주석).
+    """
+    nxt = text[end] if end < len(text) else ""
+    if nxt and (HANGUL_OR_ALNUM.match(nxt) or HAN.match(nxt)):
+        return False
+    after = text[end : end + 16]
+    if re.match(rf"\s{{0,2}}[(\[（]\s*A?{re.escape(code)}\s*[)\]）]", after):
+        return True
+    before = text[max(0, start - NOTATION_LOOKBACK) : start].rsplit("\n", 1)[-1]
+    if NOTATION_LABEL_RE.search(before) or NOTATION_MARKET_RE.search(before):
+        return True
+    if NOTATION_HEADLINE_RE.search(before) and re.match(r"\s?,", after):
+        return True
+    return before.endswith("#") and (not nxt or nxt in " \t\n)）]］,")
 
 
 def compound_key(text: str, end: int, key: str, match_to_code: dict[str, str]) -> str | None:
@@ -680,6 +728,10 @@ def extract(
             continue
         is_ambiguous = key in ambiguous
         if not boundary_ok(text, m.start(), m.end(), is_ambiguous):
+            continue
+        # 한 글자 이름은 종목을 표기한 자리에서만 인정한다(config 결 ⑨ · notation_context). 2026-12-01 저녁 넥써쓰의
+        # 새 상호 `원` 이 사전에 들어오자 전 기록에 태그 82,930건이 한 번에 붙었다(`원자로` · `3조 원` · `원/달러`).
+        if len(key) == 1 and not notation_context(text, m.start(), m.end(), match_to_code[key]):
             continue
         # 증권사 이름은 한 메시지에 여러 번 나오는 일이 흔하다(머리글의 발행처 표기 +
         # 본문의 진짜 언급). 자리마다 따로 보고, 발행처 자리면 이 자리만 건너뛴다.
