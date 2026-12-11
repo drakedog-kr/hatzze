@@ -55,7 +55,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from common.supabase_client import get_client  # noqa: E402
+from common.supabase_client import get_client, load_keyset, load_window_keyset  # noqa: E402
 from config.us_stock_extraction import (  # noqa: E402
     NAME_EXCLUDE,
     SCAN_IGNORE,
@@ -179,28 +179,25 @@ def listed_master(raw: dict) -> dict[str, tuple[str, str]]:
 
 def load_messages(db, days: int) -> list[dict]:
     """본문이 있는 메시지. **키셋으로 넘긴다** — 이유는 extract_telegram_us_stocks.py 주석 참고
-    (필터가 붙은 `.range()` 는 표가 커지면 statement timeout 으로 죽는다)."""
-    since = None
+    (필터가 붙은 `.range()` 는 표가 커지면 statement timeout 으로 죽는다).
+
+    며칠치만 볼 때는 정렬 축이 `(posted_at, id)` 다(load_window_keyset). 창을 자르고 id 순으로 끊던 예전 조회는
+    2026-11-23 · 11-30 · 12-07 주간 스캔 세 번을 내리 `57014` 로 죽였다 — 이 워크플로는 실패해도 이슈를 열지 않아
+    석 주 동안 후보 알림이 없었다. `id 순 + 창 + text is not null` 은 load_window_keyset 주석이 실측으로 적어 둔
+    바로 그 조합이다. 돌려주는 순서는 예전과 같은 id 순이다(collect 가 이 순서로 센다).
+    """
+    columns = "id,channel_handle,text,posted_at"
+
+    def has_text(q):
+        return q.not_.is_("text", "null")
+
     if days > 0:
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    msgs: list[dict] = []
-    last_id = ""
-    while True:
-        q = (db.table("telegram_messages")
-             .select("id,channel_handle,text,posted_at")
-             .not_.is_("text", "null").order("id").limit(1000))
-        if since:
-            q = q.gte("posted_at", since)
-        if last_id:
-            q = q.gt("id", last_id)
-        page = q.execute().data
-        if not page:
-            break
-        msgs += page
-        last_id = page[-1]["id"]
-        if len(page) < 1000:
-            break
-    return msgs
+        msgs = load_window_keyset(db, "telegram_messages", columns, since, narrow=has_text)
+        msgs.sort(key=lambda r: r["id"])
+        return msgs
+    # 코퍼스 전체 — 창이 없으면 기본키를 걷는 것이 옳은 계획이다.
+    return load_keyset(db, "telegram_messages", columns, narrow=has_text)
 
 
 def collect(messages: list[dict]) -> tuple[dict, dict, list[str]]:

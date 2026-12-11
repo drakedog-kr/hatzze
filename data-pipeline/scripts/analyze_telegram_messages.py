@@ -60,7 +60,7 @@ from anthropic import Anthropic  # noqa: E402
 
 from common.config import ANTHROPIC_API_KEY  # noqa: E402
 from common.llm_client import HAS_LLM_CREDENTIAL, get_llm_client, uses_subscription  # noqa: E402
-from common.supabase_client import get_client, has_column, load_keyset  # noqa: E402
+from common.supabase_client import get_client, has_column, load_keyset, load_window_keyset  # noqa: E402
 
 # Haiku — 분류는 대량 호출이라 속도/비용이 중요하고, 3지선다 + 명사 추출 난이도엔
 # 충분하다. 2026-10-08 에 4.5 → 5.5.
@@ -199,14 +199,20 @@ def load_recent_messages(db) -> list[dict]:
     좁아 보여도 telegram_messages 가 156,180행(하루 7~8천씩 증가)이라 창 안이 이미
     83,373행 = 84페이지고, 필터를 건 OFFSET 은 페이지마다 건너뛴 행을 다시 훑는다.
     실측으로 한 페이지 최악이 6.91초인데 천장이 8초다(키셋은 0.65초).
+
+    ⚠️ **키셋의 정렬 축은 id 가 아니라 `(posted_at, id)` 다**(load_window_keyset). 2026-12-05 · 12-08 · 12-09 아침에
+    이 조회가 다시 `57014` 로 죽었다(#844). 창을 `posted_at >= X` 로 자르고 id 순으로 끊으면 기본키를 걸으며 창 밖
+    행까지 거르는 계획이 후보에 남는데, 표가 74만 행이 되자 그 한 장이 천장에 닿았다. 실측(2026-12-11, 창 14일
+    64,055행): id 순은 식은 상태에서 첫 장 8.4초(57014), 데워진 뒤에도 장당 3초 안팎 · 최악 7.98초.
+    `(posted_at, id)` 는 장당 최악 1.42초 · 중앙 0.46초.
+
+    돌려주는 순서는 예전과 같은 **id 순**이다. 뒤쪽이 입력 순서를 본다 — select_candidates 의 안정 정렬(같은
+    posted_at 끼리)과 fan_out_duplicates 의 setdefault(같은 본문 중 먼저 본 라벨).
     """
     since = (datetime.now(timezone.utc) - timedelta(days=SCAN_DAYS)).isoformat()
-    return load_keyset(
-        db,
-        "telegram_messages",
-        "id,channel_handle,message_id,posted_at,text",
-        narrow=lambda q: q.gte("posted_at", since),
-    )
+    rows = load_window_keyset(db, "telegram_messages", "id,channel_handle,message_id,posted_at,text", since)
+    rows.sort(key=lambda r: r["id"])
+    return rows
 
 
 def load_recent_analysis(db) -> dict[tuple[str, int], dict]:
@@ -217,6 +223,10 @@ def load_recent_analysis(db) -> dict[tuple[str, int], dict]:
 
     위 load_recent_messages 와 같은 이유로 키셋이다. 이쪽은 112,806행 표에 창이 16일이라
     아직 안 죽었을 뿐, 조합(필터 + OFFSET)이 같아서 다음 차례였다.
+
+    ⏸ 이쪽은 아직 id 순이다(2026-12-11). 위처럼 `(analyzed_at, id)` 로 옮기려면 analyzed_at 인덱스가 있어야 하는데
+    마이그레이션에는 없다 — 없으면 그 정렬은 장마다 표 전체를 훑는다. 지금 표는 54만 행 · 창 56,750행이고,
+    id 순 첫 장이 식은 상태에서 6.45초(천장 8초) · 데워지면 0.08초였다. 죽기 시작하면 인덱스부터 만들 것.
     """
     since = (
         datetime.now(timezone.utc) - timedelta(days=ANALYSIS_LOOKBACK_DAYS)
