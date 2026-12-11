@@ -25,6 +25,25 @@ requests.exceptions.RequestException), (2) 서버가 5xx(500/503 등 일시적 �
 
 반면 401은 그대로 반환한다 — 그건 KRX가 "개별 서비스 미승인"에 쓰는 코드라
 재시도해도 결과가 안 바뀌고, 호출자가 승인 안내 메시지를 내야 한다.
+
+**404 도 재시도한다**(2026-12-11 추가). KRX 가 한동안 응답을 못 하다가 돌아오는 끝자락에 주소가 멀쩡한데도
+404 를 준다. 2026-12-03 아침 실행은 08:04~09:56 KST 내내 읽기 타임아웃이다가 09:57:07 · 09:57:10 에 404 를
+받았고, 그 응답을 그대로 받은 fetch_vkospi · fetch_put_call_ratio 가 `raise_for_status()` 로 죽었다. 같은 실행의
+다음 KRX 호출(09:57:16~21)은 정상이었다 — 9초만 기다렸으면 됐다. 2026-12-11 아침에도 08:53:43~08:55:01 KST 에
+일곱 스크립트가 같은 404 로 죽었다(#842 · #843 · #846). 주소는 코드에 박혀 있고 전날까지 200 이었으니 이 404 는
+'없는 주소'가 아니라 서버가 덜 올라온 것이다.
+
+다만 끝까지 404 면 None 이 아니라 **그 응답을 돌려준다.** 정말로 주소가 없어진 경우(서비스 폐지 · 경로 변경)에
+날짜만 조용히 건너뛰면 스크립트가 성공으로 끝나 알림이 안 울린다. 응답을 받은 호출자는 예전과 똑같이 처리한다
+(`raise_for_status()` 로 죽거나, 200 이 아니면 경고를 찍고 그날을 건너뛴다) — 달라지는 것은 그 전에 몇 번 더
+물어본다는 것뿐이다.
+
+⚠️ 기다려도 404 가 안 풀렸으면 **그 프로세스의 다음 호출부터는 404 를 기다리지 않는다**(`_not_found_gave_up`).
+날짜를 거슬러 가며 여러 번 부르는 호출자가 있어서다(fetch_krx_stocks · fetch_etf_dividends 는 열 번,
+fetch_kr_overnight 는 여섯 번, fetch_leverage_inverse 는 밀린 날 수만큼). 호출마다 50초씩 기다리면 스텝 제한
+10~15분을 넘긴다. 2026-12-11 에는 404 가 1분 18초 넘게 이어졌다(위 일곱 번 · 그 뒤 08:56 까지도 KRX 스텝 둘이 값을
+못 받았다) — 이런 날은 한 스크립트가 50초를 한 번만 쓰고 예전처럼 끝난다. 재시도가 구하는 것은 12-03 처럼 몇 초
+만에 풀리는 404 다.
 """
 
 from __future__ import annotations
@@ -42,15 +61,21 @@ KRX_MAX_RETRIES = 6
 KRX_RETRY_BASE_DELAY_SEC = 2
 KRX_RETRY_MAX_DELAY_SEC = 20
 
+# 이 프로세스에서 404 를 기다려 봤는데 끝까지 404 였다 — 다음 호출부터는 안 기다린다(모듈 주석).
+_not_found_gave_up = False
+
 
 def krx_get(url: str, bas_dd: str) -> requests.Response | None:
     """basDd 파라미터로 KRX API에 GET 요청을 보낸다.
 
-    연결 실패(타임아웃 등)나 5xx 서버 오류는 최대 KRX_MAX_RETRIES번 재시도하고,
+    연결 실패(타임아웃 등)나 5xx 서버 오류 · 403 은 최대 KRX_MAX_RETRIES번 재시도하고,
     그래도 안 되면 None을 반환한다 — 호출자는 이 날짜만 건너뛰면 되고, 스크립트
-    전체를 실패시키지 않아도 된다. 4xx(401 등)는 재시도 없이 그대로 반환한다.
+    전체를 실패시키지 않아도 된다. 404 도 같은 횟수만큼 재시도하되 끝까지 404 면 그 응답을
+    반환한다(모듈 주석). 그 밖의 4xx(401 등)는 재시도 없이 그대로 반환한다.
     """
+    global _not_found_gave_up
     last_error: str | None = None
+    not_found_waits = 0
     for attempt in range(1, KRX_MAX_RETRIES + 1):
         try:
             resp = requests.get(
@@ -74,6 +99,17 @@ def krx_get(url: str, bas_dd: str) -> requests.Response | None:
             if attempt < KRX_MAX_RETRIES:
                 time.sleep(backoff_delay(attempt, KRX_RETRY_BASE_DELAY_SEC, KRX_RETRY_MAX_DELAY_SEC))
             continue
+
+        if resp.status_code == 404:
+            if attempt < KRX_MAX_RETRIES and not _not_found_gave_up:
+                # 서버가 덜 올라온 404(모듈 주석).
+                print(f"[KRX] {bas_dd} 404 — 서버가 올라오는 중일 수 있어 다시 묻습니다 ({attempt}/{KRX_MAX_RETRIES})")
+                not_found_waits += 1
+                time.sleep(backoff_delay(attempt, KRX_RETRY_BASE_DELAY_SEC, KRX_RETRY_MAX_DELAY_SEC))
+                continue
+            if not_found_waits:
+                # 기다렸는데도 404 다. 이 프로세스의 남은 호출은 기다리지 않고 바로 받는다.
+                _not_found_gave_up = True
 
         return resp
 
