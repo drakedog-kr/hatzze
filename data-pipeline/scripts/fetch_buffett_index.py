@@ -15,6 +15,11 @@ EcosUnavailableError로 명확히 구분해 오늘 하루 버핏지수 계산만
 지표들의 파이프라인 실행을 막지 않는다. KRX 쪽도 같은 부류의 문제를 겪을 수 있다고
 보고(2026-07-13, 매일 다른 스크립트가 번갈아 타임아웃으로 실패하는 걸 확인함)
 common/krx_client.py의 공통 재시도 헬퍼(krx_get)로 동일하게 대응한다.
+
+⚠️ 시가총액 기준일은 뒤로 가지 않는다. 행 날짜가 '계산한 날'이라 며칠 전 시가총액도 오늘 행에 들어간다
+   (기준일은 details.source_date). 그래서 KRX 를 못 받은 날을 휴장일처럼 건너뛰면 어제 행보다 옛 시가총액이
+   오늘 값이 된다 — 못 받은 날에서 멈추고(fetch_kospi_market_cap), 받은 거래일이 표의 기준일보다 앞서면
+   오늘 행을 안 쓴다(older_than_table). 같은 꼴이 2026-12-11 아침 ETF 분배금 표에서 났다(fetch_etf_dividends.py).
 """
 
 from __future__ import annotations
@@ -67,9 +72,14 @@ BUFFETT_META = {
 
 
 def fetch_kospi_market_cap(bas_dd: str) -> float | None:
+    """그 날짜의 코스피 전체 시가총액. 받아진 빈 날(휴장 · 공표 전)은 None, 못 받은 날은 예외."""
     resp = krx_get(KRX_URL, bas_dd)
     if resp is None:
-        return None  # 네트워크 재시도 소진 — 이 날짜만 건너뜀
+        # 재시도 소진. 이 날이 거래일이었는지 알 수 없다 — None 으로 건너뛰면 fetch_latest_market_cap 이 더 앞 날짜의
+        # 시가총액을 오늘 값으로 돌려준다(머리말). 오늘 행을 안 쓰고 실패로 끝내 다음 실행에 맡긴다.
+        raise RuntimeError(
+            f"KRX {bas_dd} 를 못 받았습니다(재시도 소진) — 휴장일인지 알 수 없어 더 앞 날짜의 시가총액을 쓰지 않습니다"
+        )
     if resp.status_code == 401:
         raise PermissionError(
             "KRX API가 401을 반환했습니다. data.krx.co.kr(정보데이터시스템)에서 "
@@ -101,6 +111,29 @@ def fetch_latest_market_cap() -> tuple[str, float]:
     )
 
 
+def stored_source_date(client, indicator_id: str) -> int | None:
+    """표의 가장 최근 버핏지수 행이 쓴 시가총액 기준일(YYYYMMDD 정수). 행이 없거나 기준일이 없으면 None."""
+    res = (
+        client.table("indicator_values")
+        .select("date,details")
+        .eq("indicator_id", indicator_id)
+        .order("date", desc=True)
+        .limit(1)
+        .execute()
+    )
+    src = ((res.data[0].get("details") or {}).get("source_date")) if res.data else None
+    return int(src) if src else None
+
+
+def older_than_table(mktcap_date: str, stored: int | None) -> bool:
+    """방금 받은 시가총액 기준일이 표의 기준일보다 앞서나.
+
+    KRX 는 받아 둔 거래일을 비워 줄 때가 있다(fetch_etf_flows.py 머리말 · 2026-10-12 에 지수 서비스도 그랬다).
+    그런 날은 하루 앞 거래일이 최신으로 잡히는데, 그대로 쓰면 오늘 행의 기준일이 어제 행보다 뒤로 간다.
+    """
+    return bool(stored and int(mktcap_date.replace("-", "")) < stored)
+
+
 def fetch_annualized_gdp() -> tuple[str, float]:
     end_year = today_kst().year
     start_year = end_year - 3
@@ -130,6 +163,10 @@ def main() -> None:
 
     mktcap_date, market_cap_krw = fetch_latest_market_cap()
     print(f"[KRX] 코스피 전체 시가총액 ({mktcap_date} 기준): {market_cap_krw:,.0f}원")
+    stored = stored_source_date(client, buffett_id)
+    if older_than_table(mktcap_date, stored):
+        print(f"[WARNING] KRX 최신 거래일 {mktcap_date} 이 표의 기준일 {stored} 보다 앞섭니다 — 오늘 행을 쓰지 않고 표에 있던 값을 둡니다")
+        return
 
     try:
         latest_quarter, annualized_gdp_krw = fetch_annualized_gdp()

@@ -7,6 +7,8 @@
   환율         ECB 참조환율(common/fx.py) · 안 오면 FRED
   ⚠️ 시세(국내·미국)·환율을 못 받은 날은 표에 있던 바로 전 값을 물려받는다(common/carry_quote.py) — None 으로 쓰면
      어제 값까지 지워진다. 국내는 그날 시세 목록으로 상장폐지를 못 거르므로 어제 표에 종가가 있던 ETF 만 싣는다.
+  ⚠️ 국내 시세 날짜는 뒤로 가지 않는다 — KRX 를 못 받은 날에서 최신 거래일 찾기를 멈추고(krx_latest), 받은 거래일이
+     표의 시세 날짜보다 앞서면 그날 시세를 안 쓴다(table_price_day_ahead). 둘 다 못 받은 날과 같은 길로 간다.
 
 '1년에 얼마'는 미국·국내 다 같다 — **지난 365일 안에 지급된 건의 합.** 지급 달은 그 건들의 달이라 달력에 든다.
 상장 1년이 안 된 ETF 만 남은 차례를 채워 1년치로 어림한다(`estimated`, 남은 차례는 payments 에 `est` 로) — 판정과 셈은
@@ -104,18 +106,41 @@ MIN_ROWS_TO_PRUNE = 600
 
 
 def krx_latest(start: date | None = None) -> tuple[str, dict[str, dict]] | None:
-    """start(기본 오늘) 이전 가장 가까운 거래일의 ETF 전 종목. (거래일, 코드→행)."""
+    """start(기본 오늘) 이전 가장 가까운 거래일의 ETF 전 종목. (거래일, 코드→행). 못 정하면 None.
+
+    ⚠️ **못 받은 날에서 멈춘다.** 재시도가 다 실패했거나 200 이 아닌 날은 거래일이었는지 알 수 없다. 휴장일처럼 건너뛰고
+       더 앞 날짜로 가면 며칠 전 거래일이 '최신'이 된다 — 2026-12-11 아침 KRX 가 12-10 · 12-09 · 12-08 에 타임아웃을 내고
+       12-07 만 줘서, 국내 968행의 종가가 12-09 치에서 12-07 치로 되돌아갔다. 못 받은 날 하나에 4분쯤 걸려(krx_get 재시도)
+       열흘을 다 걸으면 스텝 제한 30분도 넘는다. None 을 주면 호출부가 표에 있던 값을 잇는다(main · kr_young).
+    """
     day = start or today_kst()
     for _ in range(MAX_LOOKBACK_DAYS):
         bas_dd = day.strftime("%Y%m%d")
         res = krx_get(KRX_URL, bas_dd)
-        if res is not None and res.status_code == 200:
-            items = res.json().get("OutBlock_1") or []
-            # 휴장일에도 행이 온다 — 거래대금 합으로 가른다(fetch_seohak_etf.py).
-            if items and sum(float(x.get("ACC_TRDVAL") or 0) for x in items) > 0:
-                return f"{bas_dd[:4]}-{bas_dd[4:6]}-{bas_dd[6:]}", {x["ISU_CD"]: x for x in items}
+        if res is None or res.status_code != 200:
+            why = "응답 없음" if res is None else f"HTTP {res.status_code}"
+            print(f"[ETF] KRX {bas_dd} 를 못 받았습니다({why}) — 휴장일인지 알 수 없어 더 앞 날짜로 가지 않습니다")
+            return None
+        items = res.json().get("OutBlock_1") or []
+        # 휴장일에도 행이 온다 — 거래대금 합으로 가른다(fetch_seohak_etf.py).
+        if items and sum(float(x.get("ACC_TRDVAL") or 0) for x in items) > 0:
+            return f"{bas_dd[:4]}-{bas_dd[4:6]}-{bas_dd[6:]}", {x["ISU_CD"]: x for x in items}
         day -= timedelta(days=1)
     return None
+
+
+def table_price_day_ahead(latest: tuple[str, dict[str, dict]] | None, last: dict[str, dict]) -> str | None:
+    """표의 국내 시세 날짜가 KRX 가 방금 준 거래일보다 늦으면 그 날짜. 아니면 None.
+
+    KRX 는 받아 둔 거래일을 비워 줄 때가 있다(fetch_etf_flows.py 머리말 · 2026-10-12). 그런 날 krx_latest 는 하루 앞
+    거래일을 최신으로 주는데, 그대로 쓰면 표의 종가가 하루 뒤로 간다. 종목 마스터의 되돌림 검사와 같은 뜻이다
+    (fetch_krx_stocks.py 의 regressed). `last` 에는 미국 ETF 도 있어서 KRX 목록에 있는 코드의 날짜만 본다.
+    """
+    if not latest:
+        return None
+    days = [str(q["price_date"]) for code in latest[1] if (q := last.get(code)) and q.get("price_date")]
+    newest = max(days, default=None)
+    return newest if newest and newest > latest[0] else None
 
 
 def quote(ticker: str, key: str) -> tuple[float, str] | None:
@@ -348,6 +373,10 @@ def main() -> None:
     # 이번에 받은 과표가 먼저고, 못 받은 지급 건은 저장된 값으로 채운다(stored_taxable 주석). 읽기만 하므로 --dry-run 에서도 부른다.
     db = get_client()
     last = load_last_quotes(db, TABLE, "code")
+    ahead = table_price_day_ahead(latest, last)
+    if ahead:
+        print(f"[ETF] KRX 최신 거래일 {latest[0]} 이 표의 시세 날짜 {ahead} 보다 앞섭니다 — 그날 시세는 쓰지 않고 표에 있던 종가를 둡니다")
+        latest = None
     fresh = tiger_taxable(today) if kr_hist is not None else {}
     kept = stored_taxable(db) if kr_hist is not None else {}
     taxable = {**kept, **fresh}
