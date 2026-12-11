@@ -3,6 +3,9 @@
 평소엔 그날 시세 목록에 없는 코드(상장폐지·만기·코드 변경)를 뺀다. 2026-10-10 에 KRX 가 403 을 주자 이 거름이
 꺼져 상장폐지·만기 ETF 26개가 종가 없이 실렸다 — carry_close 는 어제 종가가 있던 코드만 채운다. 그날 검색창에
 그 ETF 들이 떴다. 어제 표에 종가가 있던 코드만 싣고, 정리 단계는 평소처럼 돈다.
+
+아래쪽은 시세 날짜가 뒤로 가지 않는지다. 2026-12-11 아침 KRX 가 사흘치에 타임아웃을 내고 12-07 만 주자, 못 받은 날을
+휴장일처럼 건너뛰어 국내 968행의 종가가 12-09 치에서 12-07 치로 되돌아갔다(krx_latest · table_price_day_ahead).
 """
 import sys
 from datetime import date
@@ -109,3 +112,78 @@ def test_krx_up_uses_listing_not_yesterday(monkeypatch):
     assert set(by_code) == {"069500", "0099X0"}
     assert by_code["069500"]["close"] == 41000.0
     assert db.deleted == ["448600"]
+
+
+class _Resp:
+    def __init__(self, status, items=None):
+        self.status_code, self.items = status, items or []
+
+    def json(self):
+        return {"OutBlock_1": self.items}
+
+
+def _item(code, close, value=1000):
+    return {"ISU_CD": code, "TDD_CLSPRC": str(close), "ACC_TRDVAL": str(value)}
+
+
+def _krx(monkeypatch, by_day):
+    """basDd → 응답. 여기 없는 날은 재시도가 다 실패한 날(krx_get 이 None)."""
+    asked = []
+
+    def fake(_url, bas_dd):
+        asked.append(bas_dd)
+        return by_day.get(bas_dd)
+
+    monkeypatch.setattr(etf, "krx_get", fake)
+    return asked
+
+
+def test_krx_latest_stops_at_day_it_could_not_get(monkeypatch):
+    # 2026-12-11 아침 꼴 — 12-11 은 공표 전이라 빈 응답, 12-10 · 12-09 · 12-08 은 타임아웃, 12-07 만 받아진다.
+    asked = _krx(monkeypatch, {"20261211": _Resp(200), "20261207": _Resp(200, [_item("069500", 40000)])})
+    assert etf.krx_latest(date(2026, 12, 11)) is None
+    assert asked == ["20261211", "20261210"]  # 못 받은 12-10 에서 멈춘다 — 12-07 까지 내려가지 않는다
+
+
+def test_krx_latest_stops_at_non_200(monkeypatch):
+    # 끝까지 404 인 날은 krx_get 이 그 응답을 그대로 준다 — 이것도 못 받은 날이다.
+    asked = _krx(monkeypatch, {"20261211": _Resp(404), "20261210": _Resp(200, [_item("069500", 40000)])})
+    assert etf.krx_latest(date(2026, 12, 11)) is None
+    assert asked == ["20261211"]
+
+
+def test_krx_latest_walks_past_days_it_got_empty(monkeypatch):
+    # 받아진 휴장일(빈 응답 · 행은 와도 거래대금 0)은 전처럼 건너뛴다 — 월요일 아침에 금요일 치를 찾는다.
+    asked = _krx(monkeypatch, {
+        "20261214": _Resp(200),
+        "20261213": _Resp(200, [_item("069500", 41000, 0)]),
+        "20261212": _Resp(200),
+        "20261211": _Resp(200, [_item("069500", 41000)]),
+    })
+    day, by_code = etf.krx_latest(date(2026, 12, 14))
+    assert day == "2026-12-11" and by_code["069500"]["TDD_CLSPRC"] == "41000"
+    assert asked == ["20261214", "20261213", "20261212", "20261211"]
+
+
+def test_table_price_day_ahead_looks_at_kr_codes_only():
+    latest = ("2026-10-07", {"069500": {}, "091160": {}})
+    us = {"close": 25.0, "price_date": "2026-10-09", "usdkrw": None, "usdkrw_date": None}
+    assert etf.table_price_day_ahead(latest, {"069500": _last(40000.0), "SCHD": us}) == "2026-10-08"
+    # 같은 날 · 더 늦은 날을 받았으면 평소대로 쓴다. 미국 ETF 의 날짜(10-09)는 세지 않는다.
+    assert etf.table_price_day_ahead(("2026-10-08", latest[1]), {"069500": _last(40000.0), "SCHD": us}) is None
+    assert etf.table_price_day_ahead(("2026-10-09", latest[1]), {"069500": _last(40000.0)}) is None
+    # 견줄 것이 없는 날 — KRX 를 못 받았거나, 표를 못 읽었거나, 표에 종가 없이 남은 행뿐이거나.
+    assert etf.table_price_day_ahead(None, {"069500": _last(40000.0)}) is None
+    assert etf.table_price_day_ahead(latest, {}) is None
+    assert etf.table_price_day_ahead(latest, {"069500": _last(None)}) is None
+
+
+def test_krx_day_older_than_table_keeps_table_close(monkeypatch):
+    # KRX 가 받아 둔 거래일(10-08)을 비워 줘 하루 앞(10-07)을 최신으로 준 날 — 못 받은 날과 같은 길로 간다.
+    latest = ("2026-10-07", {"069500": {"ISU_CD": "069500", "TDD_CLSPRC": "39000"}, "0099X0": {"ISU_CD": "0099X0", "TDD_CLSPRC": "10000"}})
+    codes = ["069500", "0099X0"]
+    db = _run(monkeypatch, latest, codes, {"069500": _last(40000.0)}, {"KR": ["069500"]})
+    by_code = {r["code"]: r for r in db.upserted}
+    assert set(by_code) == {"069500"}  # 표에 종가가 있던 코드만
+    assert (by_code["069500"]["close"], by_code["069500"]["price_date"]) == (40000.0, "2026-10-08")
+    assert by_code["069500"]["ttm_yield_pct"] == 0.25
