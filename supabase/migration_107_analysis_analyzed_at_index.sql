@@ -1,0 +1,43 @@
+-- Hatzze — 마이그레이션 107: 분류 결과 표(telegram_message_analysis)에 (analyzed_at, id) 인덱스
+--
+-- ## 무엇을 받치나
+--
+-- analyze_telegram_messages.load_recent_analysis 는 이 표를 `analyzed_at >= 16일 전` 으로 잘라 읽는다(이미 분류한 글을
+-- 다시 묻지 않으려고). 표에는 analyzed_at 인덱스가 없어(마이그레이션 018 은 (channel_handle, message_id) 만 만들었다)
+-- 그 조회를 id 순으로 끊어 읽어 왔다. 창을 시각으로 자르고 id 순으로 끊는 조회는 telegram_messages 가 74만 행이 되자
+-- statement timeout(57014)으로 죽은 바로 그 꼴이다(#844 · PR #847, common/supabase_client.load_window_keyset 주석).
+--
+-- 실측(2026-12-11 16:04 KST, 서울, 읽기 전용 · 표 545,208행 · 창 56,750행 57장 · 천장 8초):
+--   id 순(지금까지)                       첫 장 4.51초(같은 날 앞서 6.45초) · 데워지면 장당 0.08초
+--   (analyzed_at, id) 순 · 인덱스 없음    장당 0.14초 · 최악 0.48초 — 장마다 표 전체를 훑는다(표가 자라는 만큼 느려진다)
+-- 두 조회가 주는 행은 같다(56,750행 · 중복 0).
+--
+-- 이 인덱스가 있으면 (analyzed_at, id) 순 조회가 창의 시작점부터 인덱스를 걸어 한 장(1,000행)만 읽는다. 한 장의 비용이
+-- 표 크기가 아니라 장 크기에 묶인다. 읽는 쪽은 load_window_keyset(ts="analyzed_at") 다.
+--
+-- ## 왜 두 열인가
+--
+-- analyzed_at 은 default now() 라 upsert 한 번(500행)이 같은 값을 받는다. 위 창 56,750행에 서로 다른 값이 147개뿐이고
+-- 같은 값 묶음이 500행까지 간다. 조회의 정렬(order by analyzed_at, id)과 다음 장 조건이 id 를 둘째 키로 쓰므로
+-- 인덱스도 같은 두 열이어야 정렬 없이 이어 읽는다.
+--
+-- ## 실행
+--
+-- ⚠️ **코드(load_recent_analysis 를 창 키셋으로 옮긴 PR)보다 먼저 실행한다.** 순서가 뒤집혀도 결과는 같지만, 인덱스가
+--    생길 때까지 그 조회가 장마다 표 전체를 훑는다(위 실측 둘째 줄).
+-- ⚠️ create index 는 만드는 동안 이 표의 쓰기(분류 저장 upsert)를 기다리게 한다. 읽기는 그대로다. 지난 마이그레이션과
+--    같은 꼴이다(concurrently 를 쓴 적이 없다). 얼마나 걸리는지는 재 보지 못했다 — 아침 · 저녁 파이프라인이 도는
+--    시간대만 피하면 겹칠 쓰기가 없다.
+--
+-- 실행 뒤 확인(계획에 `Index Scan using tg_msg_analysis_analyzed_at_id_idx` 가 보이면 된다):
+--   explain (analyze, buffers)
+--   select id, channel_handle, message_id, sentiment, keywords, analyzed_at
+--   from public.telegram_message_analysis
+--   where analyzed_at >= now() - interval '16 days'
+--   order by analyzed_at, id
+--   limit 1000;
+--
+-- Supabase SQL Editor에서 실행하세요.
+
+create index if not exists tg_msg_analysis_analyzed_at_id_idx
+  on public.telegram_message_analysis (analyzed_at, id);

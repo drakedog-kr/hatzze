@@ -60,7 +60,7 @@ from anthropic import Anthropic  # noqa: E402
 
 from common.config import ANTHROPIC_API_KEY  # noqa: E402
 from common.llm_client import HAS_LLM_CREDENTIAL, get_llm_client, uses_subscription  # noqa: E402
-from common.supabase_client import get_client, has_column, load_keyset, load_window_keyset  # noqa: E402
+from common.supabase_client import get_client, has_column, load_window_keyset  # noqa: E402
 
 # Haiku — 분류는 대량 호출이라 속도/비용이 중요하고, 3지선다 + 명사 추출 난이도엔
 # 충분하다. 2026-10-08 에 4.5 → 5.5.
@@ -224,18 +224,26 @@ def load_recent_analysis(db) -> dict[tuple[str, int], dict]:
     위 load_recent_messages 와 같은 이유로 키셋이다. 이쪽은 112,806행 표에 창이 16일이라
     아직 안 죽었을 뿐, 조합(필터 + OFFSET)이 같아서 다음 차례였다.
 
-    ⏸ 이쪽은 아직 id 순이다(2026-12-11). 위처럼 `(analyzed_at, id)` 로 옮기려면 analyzed_at 인덱스가 있어야 하는데
-    마이그레이션에는 없다 — 없으면 그 정렬은 장마다 표 전체를 훑는다. 지금 표는 54만 행 · 창 56,750행이고,
-    id 순 첫 장이 식은 상태에서 6.45초(천장 8초) · 데워지면 0.08초였다. 죽기 시작하면 인덱스부터 만들 것.
+    ⚠️ **키셋의 정렬 축은 이쪽도 id 가 아니라 `(analyzed_at, id)` 다**(load_window_keyset). 창을 `analyzed_at >= X` 로
+    자르고 id 순으로 끊던 조회는 위 글 표가 #844 로 죽은 것과 같은 꼴이다. 실측(2026-12-11, 표 545,208행 · 창
+    56,750행 57장): id 순 첫 장이 식은 상태에서 6.45초 · 4.51초(천장 8초), 데워지면 장당 0.08초. 죽기 전에 옮겼다.
+
+    ⚠️ **인덱스 `tg_msg_analysis_analyzed_at_id_idx`(마이그레이션 107)가 이 조회를 받친다.** 없어도 결과는 같지만
+    (같은 날 두 조회가 같은 56,750행 · 중복 0) 장마다 표 전체를 훑는다 — 인덱스 없이 장당 0.14초 · 최악 0.48초였고
+    표가 자라는 만큼 느려진다.
+
+    순서는 id 순으로 돌려놓지 않는다. 돌려주는 것이 (핸들, 메시지ID) 사전인데 그 키는 표에서 유일하고, 쓰는 쪽
+    (select_candidates · fan_out_duplicates)은 `key in done` · `done[key]` 로 찾기만 한다.
     """
     since = (
         datetime.now(timezone.utc) - timedelta(days=ANALYSIS_LOOKBACK_DAYS)
     ).isoformat()
-    rows = load_keyset(
+    rows = load_window_keyset(
         db,
         "telegram_message_analysis",
         "id,channel_handle,message_id,sentiment,keywords,analyzed_at",
-        narrow=lambda q: q.gte("analyzed_at", since),
+        since,
+        ts="analyzed_at",
     )
     out: dict[tuple[str, int], dict] = {}
     for r in rows:
