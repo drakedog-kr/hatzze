@@ -1959,3 +1959,80 @@ def test_us_single_char_name_keeps_the_two_sided_boundary(us_tagger):
     assert "DELL" in us_tagger("한편 델은 데이터센터 계획 지연으로")
     assert "DELL" not in us_tagger("신형 모델 공개")
     assert "DELL" not in us_tagger("델타항공 실적 발표")
+
+
+# ── 2026-12-11: 신흥(004080) ← 뒷말을 꾸미는 일반어 `신흥 시장` · `신흥 부자` · `신흥 CSP`(이슈 #845) ─────────────
+# 사례는 전 기간 코퍼스의 실제 문장이다. 근거와 수치는 config/stock_extraction.py 의 PREFIX_NAMES · HOMONYM_CUES["신흥"] 주석.
+
+
+def _shinheung(text: str) -> set[str]:
+    from config.stock_extraction import HEAD_NOUN_NAMES, PREFIX_NAMES
+
+    assert "신흥" in HEAD_NOUN_NAMES and "신흥" in PREFIX_NAMES  # 실제 목록을 따른다 — 빠지면 아래가 샌다
+    match_to_code = {"신흥": "004080", "대륙제관": "004780", "오파스넷": "173130"}
+    pattern, caseless = build_pattern(list(match_to_code))
+    ambiguous = set(match_to_code) & AMBIGUOUS_NAMES
+    return set(extract(text, pattern, match_to_code, {k: "dict" for k in match_to_code}, ambiguous, caseless))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 경보가 난 창(12-04~06)의 다섯 건 가운데 셋
+        "벼락부자가 되어서 그런 듯.\n신흥 부자가 올드머니 써클에 들어와서 인정받기는 쉽지 않다.",
+        "작성일: 2026.04.01\n[신흥 부자 'K-에밀리'의 특성과 부의 형성 경로]\n· 최근 10년 내 금융자산 10억 원 이상을 축적한 50대 이하 부자",
+        "2. 신흥 기술 및 사이버보안에 관한 정부와 산업계의 협력",
+        # 전 기간에서 가장 많던 꼴
+        "신흥 시장 통화가 강세를 보이고 있습니다.",
+        "NVIDIA는 공급망 비용 상승분을 고객과 분담하고 있다고 설명했음. ‘신흥 클라우드 업체’ 고객에 대해서는 자금 조달 능력과",
+        "- 글로벌 주식형 ETF로 대규모 자금 유입 지속 (북미 +353.4억달러, 신흥 아시아 +365.3억달러 유입)",
+        "\n4) 신흥 캐리 트레이드, 엔화 충격 흡수\n올해 인기를 끌고 있는",
+        "지정학적 리스크, 공급망 다변화, 신흥 생산 기지 구축으로 무역 재편이 선행되었으며",
+    ],
+)
+def test_shinheung_before_a_spaced_word_is_not_the_stock(text):
+    assert "004080" not in _shinheung(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 뒷말이 라틴 글자이거나 가운뎃점 · 빗금으로 이어져 뒤 자리 규칙이 못 보는 꼴 — 단서가 맡는다
+        "- 다만 AI용 특수 MLCC의 공급업체 집중도가 높고, 신흥 CSP들의 자금조달 여건이 악화될 가능성은 주요 위험 요인",
+        "\n신흥 AI·방산 기업은 공화당 및 정부 정책과의 연결성이 부각",
+        "- 2026년 홍콩 증시는 본토 하드테크에 주도권을 내주며 글로벌/신흥/본토 시장 대비 큰 폭의 부진을 기록함",
+        "높은 변동성 속에서 조정 국면을 이어감. 신흥·성장주 중심의 테크 섹터가 가장 큰 타격을 받으며",
+        "유동성 위험이 금융시장 충격을 증폭시키고, 신흥·개도국의 높은 부채 부담이 경제성장을 제약할 수 있다고 지적했다.",
+        "창설 70주년, 3.2만 기업 참여…신흥·미래산업 구역 마련 - 리창 “개도국과 함께 현대화”",
+    ],
+)
+def test_shinheung_latin_or_dotted_compounds_are_not_the_stock(text):
+    assert "004080" not in _shinheung(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(유가)신흥 - 주식소각결정\nhttp://dart.fss.or.kr/api/link.jsp?rcpNo=20261204800226",
+        "(유가)신흥 - 최대주주등소유주식변동신고서\n보고자:신흥\nhttp://dart.fss.or.kr/api/link.jsp?rcpNo=1",
+        '신흥(004080)\n주식 "소각" 결정\n\n소각비율 : 1.09 % (발행대비)',
+        "2026.12.04 11:41:24\n기업명: 신흥(시가총액: 1,274억) A004080\n보고서명: 주식소각결정",
+        "[공시] 신흥, 자사주 14억원 소각 결정\n• 보통주 100,000주 (발행주식의 1.09%)",
+        "오파스넷/ 주식소각결정/  상세보기 \n신흥/ 주식소각결정/  상세보기 \n인텔리안테크/ 자기주식처분결정/  상세보기 ",
+        "[주요주주 지분공시]이용익 회장, 신흥의 지분율 0.01% 축소",
+        "[실적속보]신흥, 올해 2Q 영업이익 36.4억원, 전년동기比 114%↑... 영업이익률 대폭 개선 (연결)",
+        "  82. 한독크린텍 - 120.9 %\n  83. 신흥 - 114.3 %\n  84. 웅진 - 106.8 %",
+        "✅ 신흥(+6.62%)\n\n❗️ 52주 신고가  돌파\n\n거래대금 : 0억",
+        # 이름 뒤가 줄바꿈이면 다음 줄 첫 낱말은 뒷말이 아니다
+        "(몰루) 대륙제관, 신흥\n\n주말 잘 보내세요!",
+        "\n신흥\n- 대량보유 보고서/  상세보기 \n\n영광\n- 대량보유 보고서/  상세보기",
+    ],
+)
+def test_shinheung_stock_mentions_survive(text):
+    assert "004080" in _shinheung(text)
+
+
+def test_shinheung_cue_does_not_take_other_stocks_in_the_same_message():
+    # 단서는 그 이름만 거른다. 같은 글의 다른 종목은 그대로다.
+    text = "오파스넷/ 주식소각결정/ 상세보기\n\n· 신흥 CSP들의 자금조달 여건이 악화될 가능성"
+    assert _shinheung(text) == {"173130"}
