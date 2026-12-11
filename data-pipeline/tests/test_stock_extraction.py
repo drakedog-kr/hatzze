@@ -2036,3 +2036,87 @@ def test_shinheung_cue_does_not_take_other_stocks_in_the_same_message():
     # 단서는 그 이름만 거른다. 같은 글의 다른 종목은 그대로다.
     text = "오파스넷/ 주식소각결정/ 상세보기\n\n· 신흥 CSP들의 자금조달 여건이 악화될 가능성"
     assert _shinheung(text) == {"173130"}
+
+
+# ── 2026-12-11 스캔(이슈 #854): 앤트로픽 · 사노피 · 인스메드 · 토요타 · 루브릭 · 오토데스크 · 심보틱 · 애로우헤드 · 세일포인트 · 센티넬원 · 콜스 ──
+# 사례는 코퍼스의 실제 문장이다. 근거와 수치는 config/us_stock_extraction.py 의 US_NAMES · NEGATIVE_CONTEXT · NEGATIVE_BEFORE 주석.
+
+
+@pytest.mark.parametrize(
+    "text, ticker",
+    [
+        ("앤트로픽, 상장 첫날 111.5달러에 거래 시작…시총 2조달러 돌파", "ANT"),
+        ("- 다우 -2.2%, S&P500 -2.0%, 나스닥 -2.3%\n- 앤스로픽 +17.1%, 엔비디아 -3.3%, AMD -7.7%", "ANT"),
+        ("앤트로픽(ANT.O) 주가는 상승세를 이어가며 현재 8.1% 상승했습니다.", "ANT"),
+        ("1. Anthropic IPO 공모가 상향 가능성: Anthropic, 기존 희망 공모가 70~78달러의 상단인 78달러", "ANT"),
+        ("제약업계 빅딜 성사…사노피, 410억달러에 인스메드 인수", "SNY"),
+        ("앞서 애브비(AbbVie)는 임상3상에서 유효성을 입증했습니다. 사노피(Sanofi)와 국내 바이오기업인", "SNY"),
+        ("제약업계 빅딜 성사…사노피, 410억달러에 인스메드 인수", "INSM"),
+        ("🇺🇸 미국 시장 상승률 상위\n[+14.2%] (37.3B)Insmed - 희귀질환 치료제 개발 및 상업화 전문 바이오제약업체", "INSM"),
+        ("도요타, 엔저·하이브리드 수요에 연간 영업이익 전망 상향", "TM"),
+        ("■토요타, 미국 시장에 미니 트럭 출시", "TM"),
+        ("▣ Toyota and Hyundai risk getting squeezed by 'Made in Europe' rules aimed at China (Reuters)", "TM"),
+        ("일본 자동차 제조업체 토요타 자동차를 이끄는 도요다 아키오 회장의 장남이", "TM"),
+        ("사이버보안 업체인 루브릭(-13.60%)은 견조한 실적에도 분기 매출", "RBRK"),
+        ("[+16.4%] (24.4B)Rubrik - 데이터 보안 솔루션 제공업체", "RBRK"),
+        ("장후 실적: 델(DELL), HP(HPQ), 워크데이(WDAY), 오토데스크(ADSK)", "ADSK"),
+        ("테라다인(-9.96%), 심보틱(-6.12%)등 로봇 관련주는 중국 당", "SYM"),
+        ("[+7.6%] (22.8B)Symbotic - 물류 자동화 솔루션 제공업체", "SYM"),
+        ("◆애로우헤드 RNAi 비만약, 체중 감량 11% - 티르제파티드 단독 5% 감량 대비 우위", "ARWR"),
+        ("• Novo Nordisk(ADR): $40.91 ▼0.78%\n• Arrowhead: $49.25 ▼5.29%", "ARWR"),
+        ("[에로우헤드 Arrowhead] 4Q 어닝 콜 요약", "ARWR"),
+        ("실적: 오토존(AZO), 시놉시스(SNPS), 룰루레몬(LULU), 세일포인트(SAIL)", "SAIL"),
+        ("[+17.2%] (15.6B)SailPoint - 클라우드 기반 ID 관리 솔루션 제공업체", "SAIL"),
+        ("팔로알토(PANW) +6.42%, 옥타(OKTA) +5.75%, 센티넬원(S) +2.87%", "S"),
+        ("S (SentinelOne): 장 마감 후 Fiscal Q3 2027 발표", "S"),
+        ("제목 : [美특징주]콜스, 연간 전망 상향·자사주 매입 재개에도 주가 약보합 *이데일리FX*\n미국 백화점 체인 콜스(KSS)는", "KSS"),
+        ("어제는 11월 소비심리지수 호조 및 콜스(+19.5%), 달러트리(+11.2%) 호실적에 따른", "KSS"),
+        ("두 자릿수 매출 성장과 시장 예상치를 상회하는 이익 기록. Kohl’s 3Q EPS $2.15로", "KSS"),
+        ("로우스·콜스·JC페니 등도 조기 방문 고객", "KSS"),
+    ],
+)
+def test_scan_854_companies(us_tagger, text, ticker):
+    assert ticker in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 따로 상장한 도요타 계열사
+        "일본에서는 도요타통상(Toyota Tsusho)과 협력해 수년간 관리해 온 고정형 배터리를",
+        "□ Toyota Tsusho·Denso, SDV 소프트웨어 개발 협력 추진",
+        "신규 직기 설비 3,000대가 필요하나, 도요타(Toyota Industries)의 연간 생산량은 2,000대에 불과해",
+        "▶️ onsemi, Toyota Industries Corp. Agree to Collaborate on Electric Compressors for xEV",
+        "시트 제조사 토요타보쇼쿠가 인도 마하라슈트라주 삼바지나가르에 약 40억루피를 투자해",
+        "▶️ Toyota Boshoku, 인도에 40억루피 신규 시트·부품공장",
+    ],
+)
+def test_toyota_group_affiliates_are_not_toyota_motor(us_tagger, text):
+    assert "TM" not in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 호주 슈퍼마켓 체인 콜스(Coles)
+        "구다이글로벌 '조선미녀', 호주 대형마트 콜스 입점",
+        "조선미녀, K-뷰티 최초 호주 콜스 800개 매장 입점",
+        "토니모리가 대형 슈퍼마켓 콜스 800개점과 종합 할인점 케이마트 300개점",
+        "한국 화장품 브랜드 최초로 호주 대표 유통체인 콜스(Coles) 전국 800개 매장에 입점",
+        "구다이글로벌, 日·美 이어 호주 법인…콜스 850곳 입점",
+        "콴타스, 콜스, 울워스, 텔스트라에 이어 최근 버닝스까지",
+        # 바클레이즈 애널리스트 사이먼 콜스
+        "19일(현지시간) 바클레이즈의 사이먼 콜스 연구원은 보고서에서 SK하이닉스의",
+        "애널리스트 사이먼 콜스(Simon Coles)는 미국의 전공정(front-end) 제조 환경이",
+        '콜스 연구원은 "SK하이닉스는 시가총액의 약 15%를 환원하면서도 향후 수년간 생산능력 확대를',
+    ],
+)
+def test_coles_is_not_kohls(us_tagger, text):
+    assert "KSS" not in us_tagger(text)
+
+
+def test_scan_854_tickers_are_not_matching_keys():
+    # 티커는 매칭 키로 안 넣었다 — S 는 한 글자, TM 은 상표 표시, ANT 는 앤트그룹의 약칭이기도 하다.
+    from config.us_stock_extraction import US_NAMES
+
+    assert not {"S", "TM", "ANT", "KSS", "SYM", "SAIL"} & set(US_NAMES)
