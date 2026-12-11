@@ -62,7 +62,7 @@ from analyze_telegram_messages import (  # noqa: E402 — 본문 자르기·중�
 from common.config import ANTHROPIC_API_KEY  # noqa: E402
 from common.llm_client import HAS_LLM_CREDENTIAL, get_llm_client, report  # noqa: E402
 from common.market_sentiment import MARKET_DAILY_TABLE  # noqa: E402
-from common.supabase_client import get_client, has_column, load_keyset  # noqa: E402
+from common.supabase_client import get_client, has_column, load_keyset, load_window_keyset  # noqa: E402
 from common.timeutil import KST  # noqa: E402
 
 MODEL = "claude-haiku-5-5"
@@ -217,10 +217,11 @@ def save_rows(db, rows: list[dict]) -> None:
 def label_new(db, days: int, dry_run: bool, limit: int | None) -> None:
     now = datetime.now(timezone.utc)
     since = (now - timedelta(days=days)).isoformat()
-    messages = load_keyset(
-        db, "telegram_messages", "id,channel_handle,message_id,posted_at,text",
-        narrow=lambda q: q.gte("posted_at", since),
-    )
+    # 창을 자른 글 읽기는 `(posted_at, id)` 키셋이다 — id 순으로 끊으면 한 장이 statement timeout 에 닿는다
+    # (analyze_telegram_messages.load_recent_messages 주석 · #844 에서 이 자리도 같이 죽었다). 순서는 예전과 같은 id 순으로
+    # 돌려놓는다. 아래 후보 목록이 이 순서대로 묶여 모델에 간다.
+    messages = load_window_keyset(db, "telegram_messages", "id,channel_handle,message_id,posted_at,text", since)
+    messages.sort(key=lambda r: r["id"])
     # 이미 판정한 글. 판정 시각 ≥ 게시 시각이라, 게시 창과 같은 시작점으로 좁혀도 다 들어온다.
     done_rows = load_keyset(
         db, MARKET_TABLE, "id,channel_handle,message_id,text_hash,kr,us,kind",
