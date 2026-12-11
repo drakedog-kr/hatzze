@@ -46,11 +46,14 @@ US_THEMES: dict[str, list[str]] = {
     "AI 인프라·클라우드": [
         "ORCL", "PLTR", "CRWV", "NBIS", "SMCI", "DELL", "ANET", "VRT",
         "IREN", "WULF", "EQIX", "DLR", "IBM", "CSCO", "NOK", "NTAP", "APLD",
+        # 앤트로픽(이슈 #854)은 30일 언급 4,862건으로 이 테마 나머지를 합친 것(3,783건)보다 많다(2026-12-11). 그래도 맨 뒤에 둔다 —
+        # 2026-11-19 상장이라 시세 이력이 3주뿐이고, MDD 바스켓은 자기를 빼고 앞에서 열까지라 맨 뒤면 남의 비교에 안 들어간다.
+        "ANT",
     ],
     "소프트웨어": [
         "CRM", "NOW", "ADBE", "SNOW", "DDOG", "NET", "PANW", "CRWD",
         "TEAM", "APP", "TTD", "RDDT", "RBLX", "SHOP", "ZBRA", "APH",
-        "OKTA", "WDAY", "INTU", "ZS", "MDB", "FTNT",
+        "OKTA", "WDAY", "INTU", "ZS", "MDB", "FTNT", "RBRK", "SAIL", "S", "ADSK",
     ],
     # ⚠️ 스텔란티스로 12개가 됐다. MDD 바스켓은 자기 자신을 빼고 앞에서 열까지라
     #    (US_MDD_PEER_MAX) 맨 뒤 하나가 빠진다. 그래서 30일 언급이 가장 적은 앱티브(4건·
@@ -58,7 +61,10 @@ US_THEMES: dict[str, list[str]] = {
     # ⚠️ 혼다(이슈 #817)로 13개가 됐다. 이제 맨 뒤 둘이 빠진다. 30일 언급이 가장 적은 카바나(13건)와 앱티브(6건)를
     #    맨 뒤로 두고 혼다(93건)를 그 앞에 넣었다(테슬라 1,954 · 우버 103 · 샤오펑 93 · 스텔란티스 83 · 리비안 67 · 리오토 48 ·
     #    니오 44 · GM 39 · 루시드 18, 2026-11-16).
-    "전기차·자율주행": ["TSLA", "RIVN", "LCID", "NIO", "XPEV", "GM", "F", "STLA", "UBER", "LI", "HMC", "CVNA", "APTV"],
+    # ⚠️ 토요타(이슈 #854)로 14개가 됐다. 이제 맨 뒤 셋이 빠진다. 30일 언급이 가장 적은 루시드(10건) · 카바나(1건) · 앱티브(1건)를
+    #    맨 뒤로 두고 토요타(123건)를 그 앞에 넣었다(테슬라 1,782 · 포드 218 · 샤오펑 152 · 스텔란티스 105 · 리오토 88 · 니오 72 ·
+    #    혼다 70 · 우버 68 · 리비안 36 · GM 11, 2026-12-11).
+    "전기차·자율주행": ["TSLA", "RIVN", "NIO", "XPEV", "GM", "F", "STLA", "UBER", "LI", "HMC", "TM", "LCID", "CVNA", "APTV"],
     "전력·원자력": [
         "SMR", "OKLO", "CEG", "VST", "NRG", "NEE", "GEV", "PWR",
         "ETN", "CCJ", "HON", "FSLR", "ENPH", "BE", "FRMI",
@@ -79,6 +85,7 @@ US_THEMES: dict[str, list[str]] = {
     "바이오·헬스케어": [
         "LLY", "MRNA", "NVO", "MRK", "PFE", "ABBV", "AZN", "NVS",
         "JNJ", "UNH", "ISRG", "MDGL", "CVS", "CAH", "AMGN", "MDT", "EVMN", "ABT", "IMVT",
+        "SNY", "INSM", "ARWR",
     ],
     "금융": ["GS", "JPM", "MS", "BAC", "BRK", "BX", "SCHW", "MA", "AXP", "PYPL", "SOFI", "UPST", "C", "WFC"],
     # 코인 시세와 함께 움직이는 묶음. 금융과 갈라 둔 이유는 그날 오가는 얘기가
@@ -89,6 +96,7 @@ US_THEMES: dict[str, list[str]] = {
         "DIS", "DKNG", "ORLY", "DECK", "LUV", "DHI", "PLD", "WELL",
         "CPNG", "MELI", "URI", "ABNB", "BKNG", "CAT", "VZ",
         "HD", "BBY", "DLTR", "EBAY", "LULU", "KR", "CCL", "SPOT", "SKYD", "DASH", "CHRW", "FDX", "LOW",
+        "KSS", "SYM",
     ],
     "에너지·원자재": ["XOM", "CVX", "KMI", "VLO", "FCX", "NEM", "NUE", "ALB"],
     # 아직 작지만(합쳐 170회) 뜰 때 한꺼번에 뜨는 묶음이라 따로 둔다.
