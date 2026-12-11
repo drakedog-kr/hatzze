@@ -53,6 +53,23 @@ export function krxPrevClose(liveDate: string | null, priorBars: PriorBar[], sto
   return Math.abs(impliedPrev / before.close - 1) <= SCALE_TOLERANCE ? stored.close : null;
 }
 
+/** 시세와 저장 종가가 같은 값이라고 보는 폭 — lib/yahoo-quote.ts resolvePrevClose 의 '같은 세션' 판정과 같은 0.05%. */
+const SAME_CLOSE_TOLERANCE = 0.0005;
+
+/**
+ * 저장 줄이 **시세 날짜와 같은 날** 것이면 그 줄의 등락률이 곧 그 세션의 등락률이다. 아니면 null.
+ *
+ * KRX 는 그날 종가를 다음 날 아침에 준다. 그 뒤로 다음 장이 열리기 전까지(이튿날 아침 · 주말) 야후 시세는 여전히 그 세션이고
+ * 저장 줄도 그 세션이다 — 이때 krxPrevClose 는 ①에서 떨어져 야후 직전 봉으로 돌아간다. 금요일(2026-12-11) 저녁에 고친 값이
+ * 토요일 아침 KRX 가 들어오면 월요일 개장까지 다시 +44.03% 가 되는 꼴이다. 저장 종가가 시세와 같을 때만 쓴다(다르면 다른 값을 보고 있다).
+ * KRX 등락률은 기준가 대비라 권리락일에도 맞다.
+ */
+export function krxSameDayRate(liveDate: string | null, price: number, stored: StoredClose | null): number | null {
+  if (liveDate == null || !stored || stored.date !== liveDate || stored.changeRate == null) return null;
+  if (!(stored.close > 0) || Math.abs(price / stored.close - 1) >= SAME_CLOSE_TOLERANCE) return null;
+  return stored.changeRate;
+}
+
 /**
  * 일봉(오래된→최신)에서 `date` 의 종가와 등락률(전 거래일 대비). 그날 봉이나 앞 봉이 없으면 null.
  * 전 거래일 종가는 저장된 KRX 종가를 먼저 쓰고(krxPrevClose) 못 쓰면 바로 앞 봉이다.

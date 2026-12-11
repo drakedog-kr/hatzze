@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getSupabaseAdmin } from "./supabase-server";
-import { krxPrevClose, type StoredClose } from "./krx-prev-close";
+import { krxPrevClose, krxSameDayRate, type StoredClose } from "./krx-prev-close";
 import { changeRateOf, dateInZone, type YahooQuote } from "./yahoo-quote";
 
 /**
@@ -51,11 +51,14 @@ export function krxCodeOf(symbol: string): string | null {
  * `stored` — 호출부가 이미 읽어 둔 그 종목의 KRX 종가 한 줄(`stocks` · `stock_price_daily`). 국장이고 그 줄이 시세 날짜의 바로 앞
  * 거래일 것이면 야후 직전 봉 대신 그 종가로 셈한다(lib/krx-prev-close.ts). 야후가 거래 있던 날을 전날 종가의 복사본 봉으로 주면
  * 종가가 숫자라 prevGap 에도 안 걸리고 이틀치 등락이 선다(2026-12-11 한국피아이엠 +44.03%, 실제 +19.21%). 조회는 늘지 않는다.
+ * 그 줄이 시세와 같은 날 것이면(KRX 가 그 세션을 이미 준 뒤 · 이튿날 아침과 주말) 그 줄의 등락률을 그대로 준다(krxSameDayRate).
  */
 export async function quoteChangeRate(q: YahooQuote, symbol: string, stored: StoredClose | null = null): Promise<number | null> {
   const code = krxCodeOf(symbol);
   if (code && stored) {
     const session = q.marketTime != null ? dateInZone(q.marketTime, "Asia/Seoul") : null;
+    const sameDay = krxSameDayRate(session, q.price, stored);
+    if (sameDay != null) return sameDay;
     const prevClose = krxPrevClose(session, q.priorBars, stored);
     if (prevClose != null) return (q.price / prevClose - 1) * 100;
   }

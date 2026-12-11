@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { barChangeOn, krxPrevClose, storedClose } from "../lib/krx-prev-close.ts";
+import { barChangeOn, krxPrevClose, krxSameDayRate, storedClose } from "../lib/krx-prev-close.ts";
 
 // 그날 야후 응답 그대로 — 12-10 봉이 12-09 종가의 복사본이다.
 const copied = [
@@ -80,6 +80,33 @@ describe("krxPrevClose", () => {
     assert.equal(krxPrevClose("2026-12-11", [{ date: "2026-12-09", close: null }, { date: "2026-12-10", close: 58600 }], krx), null);
     assert.equal(krxPrevClose("2026-12-11", [], krx), null);
     assert.equal(krxPrevClose(null, copied, krx), null);
+  });
+});
+
+describe("krxSameDayRate", () => {
+  // 토요일 아침 — KRX 가 금요일(12-11) 종가를 넣은 뒤. 야후 시세도 아직 금요일 세션이다.
+  const friday = { date: "2026-12-11", close: 84400, changeRate: 19.21 };
+
+  it("저장 줄이 시세와 같은 날이고 종가가 같으면 그 줄의 등락률이다 — 주말에 +44.03% 로 돌아가지 않는다", () => {
+    assert.equal(krxSameDayRate("2026-12-11", price, friday), 19.21);
+    // 이때 전 거래일 종가 판정은 떨어진다(저장 줄이 시세 날짜보다 앞이 아니다) — 이 함수가 없으면 야후 직전 봉으로 돌아간다.
+    assert.equal(krxPrevClose("2026-12-11", copied, friday), null);
+  });
+
+  it("종가가 시세와 다르면 안 쓴다", () => {
+    assert.equal(krxSameDayRate("2026-12-11", 84000, friday), null);
+    assert.equal(krxSameDayRate("2026-12-11", 42200, friday), null);
+  });
+
+  it("저장 줄이 다른 날이면 안 쓴다 — 전 거래일 줄은 krxPrevClose 가 맡는다", () => {
+    assert.equal(krxSameDayRate("2026-12-11", price, krx), null);
+    assert.equal(krxSameDayRate("2026-12-14", 90000, friday), null);
+  });
+
+  it("등락률 · 저장 줄 · 시세 날짜가 없으면 null", () => {
+    assert.equal(krxSameDayRate("2026-12-11", price, { ...friday, changeRate: null }), null);
+    assert.equal(krxSameDayRate("2026-12-11", price, null), null);
+    assert.equal(krxSameDayRate(null, price, friday), null);
   });
 });
 
