@@ -6,6 +6,7 @@ import { getDevOverrides } from "./dev-overrides";
 import { getSupabaseServer } from "./supabase-server";
 import { fetchDailyBarsBeforeKstDate, yahooSymbol } from "./yahoo-history";
 import { quoteChangeRate } from "./krx-gap";
+import { storedClose, type StoredClose } from "./krx-prev-close";
 import { liveUsIsNoteSession, shiftDate, takeLiveKr, usCloseBefore } from "./note-quote-day";
 import { changeRateOf, dateInZone, fetchYahooQuote } from "./yahoo-quote";
 
@@ -307,15 +308,24 @@ function todayKst(now: Date): string {
  * 라우트 주기 — lib/supabase-server.ts) 노트 페이지는 100KB 안팎이라 10분마다 다시 그려도 값이
  * 미미하고, 오늘 글의 종목 카드는 당일가라 짧을수록 낫다.
  * 등락률을 못 내면 null 을 줘 호출부가 KRX 저장값을 그대로 쓰게 한다.
+ *
+ * 등락률의 전 거래일 종가는 호출부가 이미 읽어 둔 KRX 종가(prevDay)를 먼저 쓴다 — 야후 직전 봉이 전날 종가의 복사본이면 이틀치
+ * 등락이 된다(2026-12-11 한국피아이엠 +44.03%, 실제 +19.21%). 그 줄이 바로 앞 거래일 것이 아니거나 눈금이 갈리면 야후 등락률
+ * (lib/krx-gap.ts quoteChangeRate · lib/krx-prev-close.ts).
  */
-async function liveQuote(code: string, market: string | null): Promise<{ price: number; changeRate: number; date: string | null } | null> {
+async function liveQuote(
+  code: string,
+  market: string | null,
+  prevDay: StoredClose | null,
+): Promise<{ price: number; changeRate: number; date: string | null } | null> {
   const symbol = `${code}.${market === "KOSDAQ" ? "KQ" : "KS"}`;
   const q = await fetchYahooQuote(symbol, { next: { revalidate: 600 } });
   if (!q) return null;
-  const changeRate = await quoteChangeRate(q, symbol); // 빈 전 거래일 봉은 KRX 종가로(lib/krx-gap.ts)
   // 시세의 거래일 — 평일 휴장일(대체공휴일 · 한글날)엔 야후가 직전 거래일 값을 준다. 글 날짜로 적으면 화면의 'n월 n일 종가'
   // 머리가 안 붙어 10/2 등락이 그날 등락처럼 섰다(2026-10-05 머지 전 점검).
-  return changeRate === null ? null : { price: q.price, changeRate, date: q.marketTime != null ? dateInZone(q.marketTime, "Asia/Seoul") : null };
+  const date = q.marketTime != null ? dateInZone(q.marketTime, "Asia/Seoul") : null;
+  const changeRate = await quoteChangeRate(q, symbol, prevDay); // 빈 전 거래일 봉도 KRX 종가로(lib/krx-gap.ts)
+  return changeRate === null ? null : { price: q.price, changeRate, date };
 }
 
 /**
@@ -351,6 +361,8 @@ async function usQuoteOn(ticker: string, noteDate: string, today: string): Promi
  * KRX Open API 는 그날 종가를 다음 날 아침에야 준다(이력 표는 08시 뒤 배당 잡이 채운다). 그래서 저녁에 올린 글이나 그 이튿날
  * 새벽에 연 어제 글은 이력 표에 그 거래일이 아직 없다. 그때만 야후 실시간을 보고, 야후 세션이 글 날짜 이하이면서 저장값보다
  * 새 거래일일 때만 바꾼다(takeLiveKr) — 다음 날 장이 열린 뒤의 어제 글엔 오늘 시세가 앉지 않는다.
+ * 그때 등락률은 야후 것이 아니라 여기서 읽은 전 거래일 KRX 종가로 셈한다(liveQuote · lib/krx-prev-close.ts) — 이력 표의 줄,
+ * 이력에 없는 종목은 `stocks` 표의 줄(둘 다 KRX 일별매매정보다).
  *
  * ⛔ 그보다 지난 글은 국내 야후를 부르지 않는다(종목 실주소 화면 머리말의 같은 규칙). 크롤러가 지난 글을 훑으면 편마다 바깥
  *    요청이 붙는다. 오늘 · 어제 글 × 언급 종목 수가 상한이고, 야후 응답은 카더라와 같은 600초 캐시를 탄다.
@@ -405,7 +417,7 @@ export async function getNoteStocks(refs: NoteStockRefs, noteDate: string): Prom
             : { ...base, price: null, changeRate: null, priceDate: null };
         if (!recent || (stored.priceDate != null && stored.priceDate >= noteDate)) return [Promise.resolve(stored)];
         return [
-          liveQuote(code, r.market).then((q) =>
+          liveQuote(code, r.market, d ? storedClose(d.date, d.close, d.change_rate) : storedClose(r.price_date, r.close_price, r.change_rate)).then((q) =>
             q && takeLiveKr(q.date, stored.priceDate, noteDate) ? { ...stored, price: q.price, changeRate: q.changeRate, priceDate: q.date ?? noteDate } : stored,
           ),
         ];

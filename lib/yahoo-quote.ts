@@ -21,7 +21,16 @@ export type YahooQuote = {
    * 등락이 이틀치가 됐다(2026-10-12 국내 종목 전부 · 삼성전자 −11.5% 대 실제 −7.4%). 국장은 lib/krx-gap.ts 가 그날 KRX 종가로 셈한다.
    */
   prevGap: string | null;
+  /**
+   * 세션 날짜보다 앞선 일봉(오래된→최신) — 거래소 날짜와 종가(야후가 비워 준 봉은 null). 시각이 없어 날짜를 못 붙이면 빈 배열.
+   * 야후는 거래가 있던 날을 거래량 0 · 전날 종가 그대로인 봉으로 줄 때가 있다(2026-12-10 한국피아이엠 448900.KQ: 실제 70,800원 +20.82%,
+   * 야후 봉 58,600원). 종가가 숫자라 prevGap 에 안 걸리고 prevClose 가 이틀 전 값이 된다 — 국장 호출부는 이 봉들의 날짜로 저장된
+   * KRX 종가가 바로 앞 거래일 것인지 가려 그 종가로 셈한다(lib/krx-gap.ts quoteChangeRate · lib/krx-prev-close.ts).
+   */
+  priorBars: YahooBar[];
 };
+
+export type YahooBar = { date: string; close: number | null };
 
 /** Next 의 fetch 확장(next.revalidate)까지 받는 init 타입. */
 type FetchInit = RequestInit & { next?: { revalidate?: number } };
@@ -90,22 +99,30 @@ function resolvePrevClose(closes: number[], price: number, chartPreviousClose: u
 }
 
 /**
- * 세션 날짜(시세 시각의 거래소 날짜) 바로 앞 봉의 종가가 비었으면 그 날짜. 진행 중인 오늘 봉(세션 날짜와 같음)은 늘 비어 오니 세지 않는다.
- * 시각 · 오프셋이 없으면 판정을 못 하므로 null(지금처럼 resolvePrevClose 가 정한다).
+ * 세션 날짜(시세 시각의 거래소 날짜)보다 앞선 봉들(오래된→최신). 진행 중인 오늘 봉(세션 날짜와 같음)은 늘 비어 오니 세지 않는다.
+ * 시각 · 오프셋이 없으면 날짜를 못 붙이므로 빈 배열.
  */
-function prevSessionGap(timestamps: unknown, closes: unknown, marketTime: unknown, gmtoffset: unknown): string | null {
-  if (!Array.isArray(timestamps) || !Array.isArray(closes) || typeof marketTime !== "number") return null;
+function barsBeforeSession(timestamps: unknown, closes: unknown, marketTime: unknown, gmtoffset: unknown): YahooBar[] {
+  if (!Array.isArray(timestamps) || !Array.isArray(closes) || typeof marketTime !== "number") return [];
   const off = typeof gmtoffset === "number" ? gmtoffset : 0;
   const day = (sec: number) => new Date((sec + off) * 1000).toISOString().slice(0, 10);
   const session = day(marketTime);
-  for (let i = timestamps.length - 1; i >= 0; i--) {
+  const out: YahooBar[] = [];
+  for (let i = 0; i < timestamps.length; i++) {
     const t = timestamps[i];
     if (typeof t !== "number") continue;
     const d = day(t);
     if (d >= session) continue;
-    return typeof closes[i] === "number" ? null : d;
+    const c = closes[i];
+    out.push({ date: d, close: typeof c === "number" ? c : null });
   }
-  return null;
+  return out;
+}
+
+/** 세션 바로 앞 봉의 종가가 비었으면 그 날짜. 앞선 봉이 없으면 판정을 못 하므로 null(지금처럼 resolvePrevClose 가 정한다). */
+function prevSessionGap(priorBars: YahooBar[]): string | null {
+  const last = priorBars[priorBars.length - 1];
+  return last && last.close === null ? last.date : null;
 }
 
 /** 시세를 가져온다. 실패(네트워크·비정상 응답·가격 없음)면 null. */
@@ -129,13 +146,15 @@ export async function fetchYahooQuote(symbol: string, init: FetchInit): Promise<
     );
     const high52 = result?.meta?.fiftyTwoWeekHigh;
     const mt = result?.meta?.regularMarketTime;
-    const prevGap = prevSessionGap(result?.timestamp, result?.indicators?.quote?.[0]?.close, mt, result?.meta?.gmtoffset);
+    const priorBars = barsBeforeSession(result?.timestamp, result?.indicators?.quote?.[0]?.close, mt, result?.meta?.gmtoffset);
+    const prevGap = prevSessionGap(priorBars);
     return {
       price,
       prevClose: prevGap ? null : resolvePrevClose(closes, price, result?.meta?.chartPreviousClose),
       fiftyTwoWeekHigh: typeof high52 === "number" ? high52 : null,
       marketTime: typeof mt === "number" ? mt : null,
       prevGap,
+      priorBars,
     };
   } catch {
     return null;
