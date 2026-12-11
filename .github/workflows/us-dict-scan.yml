@@ -24,7 +24,7 @@ on:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    # 후보가 나오면 이슈를 열거나 갱신한다.
+    # 후보가 나오면 이슈를 열거나 갱신한다. 스캔이 실패하면 알림 이슈를 연다(맨 끝 스텝).
     permissions:
       contents: read
       issues: write
@@ -45,6 +45,7 @@ jobs:
 
       # 표 전체는 실행 로그에 남는다. 이슈에는 문턱을 넘은 것만 간다.
       - name: 사전에 없는 후보 스캔
+        id: scan
         working-directory: data-pipeline
         run: python scripts/scan_us_stock_candidates.py --days 30 --issue-body /tmp/issue.md
 
@@ -71,5 +72,37 @@ jobs:
             echo "새 이슈 #$number 를 열었습니다"
           fi
           # 담당자를 붙인다(daily-update.yml 의 알림들과 같은 이유·같은 안전장치).
+          gh issue edit "${number:-$existing}" --add-assignee "${{ github.repository_owner }}" >/dev/null \
+            || echo "담당자 지정에 실패했습니다 — 이슈는 열려 있습니다"
+
+      # 감지 레이어: 스캔 스텝이 실패하면 알림 이슈를 열거나(없으면) 코멘트를 단다.
+      # daily-update.yml 의 알림 스텝과 같은 어법이다(같은 제목의 열린 이슈가 있으면 코멘트만 · 담당자 지정).
+      # ⚠️ 붙인 계기: 2026-11-23 · 11-30 · 12-07 세 번 내리 statement timeout(57014)으로 죽었는데
+      #    이슈가 안 열려 석 주 동안 몰랐다. 후보가 없는 주에도 이슈가 안 열리므로 **조용한 것만으로는
+      #    성공과 실패를 못 가른다.**
+      # ⭐ 후보 이슈(📋)와 제목을 따로 둔다. 그쪽은 "사람이 손볼 게 생겼다", 이쪽은 "고장났다"다.
+      #    후보 이슈는 본문을 갈아 끼우지만 여기는 실패한 주마다 코멘트가 쌓인다 — 몇 주째인지가 곧 정보다.
+      # ⭐ 끝에 `exit 1` 이 없다. 스캔 스텝에 continue-on-error 가 없어 잡은 이미 실패로 끝난다
+      #    (daily-update.yml 의 `if: failure()` 알림과 같다. 그쪽 `exit 1` 은 continue-on-error 스텝을 볼 때만 붙는다).
+      # ⚠️ 스캔 스텝만 본다. 설치 스텝이 실패하거나 러너가 끊기면 이 알림은 돌지 않는다.
+      - name: Alert on 스캔 failure (open/update GitHub issue)
+        if: ${{ !cancelled() && steps.scan.outcome == 'failure' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          title="⚠️ 미국 종목 사전 후보 스캔 실패"
+          # 본문은 daily-update.yml 알림들과 같은 이유로 한 줄로 둔다.
+          note=$(printf '미국 종목 사전 후보 스캔이 실패했습니다. 이번 주 후보 목록이 만들어지지 않아, 사전에 없는 종목이 있어도 후보 이슈가 열리지 않습니다.\n\n- 시각(UTC): %s\n- 실패 스텝: scan_us_stock_candidates.py\n- 로그/요약: %s\n\n스캔은 최근 30일을 보므로 다음 월요일 실행이 성공하면 이번 주 몫까지 함께 나옵니다. 계속 실패하면 확인이 필요합니다.' \
+            "$(date -u '+%Y-%m-%d %H:%M')" "$run_url")
+          existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$note"
+            echo "기존 알림 이슈 #$existing 에 코멘트 추가"
+          else
+            number=$(gh issue create --title "$title" --body "$note" | sed 's#.*/##')
+            echo "새 알림 이슈 #$number 생성"
+          fi
+          # ⚠️ 담당자 지정이 실패해도 이슈는 남긴다(위 후보 이슈 스텝과 같은 규칙).
           gh issue edit "${number:-$existing}" --add-assignee "${{ github.repository_owner }}" >/dev/null \
             || echo "담당자 지정에 실패했습니다 — 이슈는 열려 있습니다"
