@@ -6,6 +6,7 @@ import { LOAD_FAILED, type MaybeFailed } from "./load-state";
 import { byPeriodEnd, periodFloor, stillAhead, type DatePrecision } from "./event-period";
 import { dropAlreadyHappened, dropOutrankedByPast, groupEventRows, pastLookupCodes, type GroupedEvent } from "./event-group";
 import { fetchDailyHistory, yahooSymbol } from "./yahoo-history";
+import { barChangeOn, storedClose } from "./krx-prev-close";
 import { reasonContradictsMove } from "./move-sign";
 
 /**
@@ -152,15 +153,6 @@ async function yahooBars(code: string, market: string | null) {
   return fetchDailyHistory(yahooSymbol(code, market), 0.2).catch(() => null);
 }
 
-/** 일봉에서 `date` 의 종가 등락률(전 거래일 대비). 그날 봉이 없으면 null. */
-function changeOn(bars: { date: string; close: number }[], date: string): { rate: number; close: number } | null {
-  const i = bars.findIndex((b) => b.date === date);
-  if (i <= 0) return null;
-  const prev = bars[i - 1].close;
-  if (!prev) return null;
-  return { rate: (bars[i].close / prev - 1) * 100, close: bars[i].close };
-}
-
 /**
  * '급등 종목' 카드 — 가장 최근 날짜의 까닭 목록, **오른 종목만** 오름폭 순.
  *
@@ -264,7 +256,10 @@ export const getMoveReasons = cache(async (): Promise<MaybeFailed<MoveReasonBoar
     await Promise.all(
       todo.map(async (r) => {
         const bars = await yahooBars(r.code, r.market);
-        const y = bars ? changeOn(bars, date) : null;
+        // 전 거래일 종가는 stocks 표의 KRX 종가를 먼저 쓴다 — 야후의 전 거래일 봉이 그 전날 종가의 복사본이면 이틀치 등락이 된다
+        // (2026-12-11 한국피아이엠 +44.03%, 실제 +19.21% · lib/krx-prev-close.ts). 그 줄이 바로 앞 거래일 것이 아니면 앞 봉 그대로.
+        const s = info.get(r.code);
+        const y = bars ? barChangeOn(bars, date, storedClose(s?.price_date, s?.close_price, s?.change_rate)) : null;
         if (!y) return;
         r.changeRate = y.rate;
         r.changeSource = "yahoo";

@@ -16,6 +16,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { usableOneliner } from "@/lib/prompt-leak";
 import { trendingTodayStartISO } from "@/lib/trending-window";
 import { quoteChangeRate } from "@/lib/krx-gap";
+import { storedClose, type StoredClose } from "@/lib/krx-prev-close";
 import { fetchYahooQuote } from "@/lib/yahoo-quote";
 
 // 카더라 리포트 데이터 접근 계층. telegram_* 테이블은 비공개(공개 read 없음)라
@@ -774,12 +775,16 @@ type StockRow = {
  * 캐시 30분: 이 fetch 의 revalidate 가 /kadera 사본의 주기를 정한다(가장 짧은 fetch 가
  * 라우트 주기 — lib/supabase-server.ts). 600 이면 1.3MB 페이지가 10분마다 다시 그려진다.
  * app/kadera/page.tsx 의 revalidate 1800 과 같은 값이어야 한다.
+ *
+ * `stored` — 호출부가 이미 읽은 `stocks` 표의 KRX 종가 한 줄. 그 줄이 시세 날짜의 바로 앞 거래일 것이면 등락률을 그 종가로 셈한다
+ * (lib/krx-prev-close.ts). 야후가 전 거래일을 그 전날 종가의 복사본 봉으로 준 날 급부상 표에 +44.03%(실제 +19.21%)가 섰다
+ * (2026-12-11 한국피아이엠). 조회는 늘지 않는다.
  */
-async function stockQuote(symbol: string): Promise<{ price: number; changeRate: number } | null> {
+async function stockQuote(symbol: string, stored: StoredClose | null): Promise<{ price: number; changeRate: number } | null> {
   const q = await fetchYahooQuote(symbol, { next: { revalidate: 1800 } });
   if (!q) return null;
-  // 전 거래일 봉이 비었으면 그날 KRX 종가로 셈한다(lib/krx-gap.ts) — 건너뛰면 이틀치 등락이었다.
-  const changeRate = await quoteChangeRate(q, symbol);
+  // 저장 줄을 못 쓰고 전 거래일 봉이 비었으면 그날 KRX 종가로 셈한다(lib/krx-gap.ts) — 건너뛰면 이틀치 등락이었다.
+  const changeRate = await quoteChangeRate(q, symbol, stored);
   return changeRate === null ? null : { price: q.price, changeRate };
 }
 
@@ -970,7 +975,10 @@ export async function getSurgingStocks(
   const wantQuotes = opts.withQuotes !== false;
   const [quotes, breadth] = await Promise.all([
     wantQuotes
-      ? Promise.all(list.map((s) => stockQuote(`${s.code}.${s.market === "KOSDAQ" ? "KQ" : "KS"}`)))
+      ? Promise.all(
+          // 이 시점의 closePrice · changeRate · priceDate 는 stocks 표의 KRX 값이다(아래에서 야후 값으로 덮기 전).
+          list.map((s) => stockQuote(`${s.code}.${s.market === "KOSDAQ" ? "KQ" : "KS"}`, storedClose(s.priceDate, s.closePrice, s.changeRate))),
+        )
       : Promise.resolve<Awaited<ReturnType<typeof stockQuote>>[]>([]),
     // 언급 수(recentM)와 **같은 창**이어야 한 줄에 적힌 두 값이 같은 기간을 말한다.
     channelBreadth(
@@ -1427,7 +1435,8 @@ async function channelBreadth(codes: string[], from: string, to: string): Promis
 /** 종목 텔레그램 리포트 — 특정 종목의 최근 창 언급 추이와 관심의 폭. */
 export async function getStockReport(code: string): Promise<StockReport | null> {
   const db = getSupabaseAdmin();
-  const { data: stock, error } = await db.from("stocks").select("name,market").eq("code", code).maybeSingle();
+  // 종가 세 칸은 시세의 전 거래일 종가로 쓴다(stockQuote 머리말).
+  const { data: stock, error } = await db.from("stocks").select("name,market,close_price,change_rate,price_date").eq("code", code).maybeSingle();
   // ⚠️ null 을 돌려주면 호출부가 **없는 종목**으로 다룬다. 실재하는 종목이 조회 실패
   //    한 번에 404 처럼 보이므로, 적어도 로그에서는 둘을 가를 수 있어야 한다.
   if (error) console.error(`[getStockReport] ${code} 종목 정보를 못 읽었습니다`, error);
@@ -1461,7 +1470,7 @@ export async function getStockReport(code: string): Promise<StockReport | null> 
     // 채널 수도 같은 창으로 자른다 — 전체 기간으로 세면 모니터링 채널이 12개뿐이라
     // 금세 12로 포화돼 '관심의 폭'을 구분하지 못한다.
     recentChannelCount(code, first, dayAfterLast),
-    stockQuote(`${code}.${stock.market === "KOSDAQ" ? "KQ" : "KS"}`),
+    stockQuote(`${code}.${stock.market === "KOSDAQ" ? "KQ" : "KS"}`, storedClose(stock.price_date, stock.close_price, stock.change_rate)),
   ]);
   // 언급이 0인 날은 집계 표에 행 자체가 없다. 있는 행만 그리면 종목마다 막대 개수가
   // 달라져, 나란히 놓인 두 차트가 서로 다른 기간을 그리게 된다(실측: 삼성전자 8칸,
