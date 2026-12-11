@@ -377,8 +377,10 @@ def notation_context(text: str, start: int, end: int, code: str) -> bool:
         ⑤ 해시태그                    `#넥써쓰 (#원) #Game`
 
     이름 뒤에 글자가 붙으면 어느 꼴이든 거부한다. 조사도 안 받는다 — 표기 자리의 이름 뒤는 부호 · 공백 · 줄 끝이고,
-    조사를 받으면 `#원가` · `(코스닥)원은…` 같은 더 긴 낱말이 든다. ④ 가 쉼표를 요구하는 까닭은 꼬리표 뒤에 이름 말고
-    다른 말머리도 오기 때문이다(`[특징주]원·달러 환율 급등에 …`). 시장 꼬리표 뒤는 공시 봇 틀이라 이름만 온다.
+    조사를 받으면 `#원가` · `(코스닥)원은…` 같은 더 긴 낱말이 든다. ① 의 코드 주석 뒤도 같은 잣대로 본다(2026-12-11) —
+    kwtok 의 태거가 낱말 머리의 이름에 코드를 끼워 넣는다(`원(205500)자력` · `원(205500)록캐피털`, 결 ⑦ 과 같은 원천).
+    ④ 가 쉼표를 요구하는 까닭은 꼬리표 뒤에 이름 말고 다른 말머리도 오기 때문이다(`[특징주]원·달러 환율 급등에 …`).
+    시장 꼬리표 뒤는 공시 봇 틀이라 이름만 온다.
 
     ⚠️ 문장 속 언급(`원과 원스토어의 본사를`) · 일정 목록(`18. 원 실적발표`) · 쉼표 나열은 못 받는다. 같은 자리에
        금액 단위와 통화 이름이 놓인다(`달러, 원, 엔`). 옛 이름으로 적힌 글로 가늠하면 셋 중 하나꼴이다(config 주석).
@@ -387,8 +389,11 @@ def notation_context(text: str, start: int, end: int, code: str) -> bool:
     if nxt and (HANGUL_OR_ALNUM.match(nxt) or HAN.match(nxt)):
         return False
     after = text[end : end + 16]
-    if re.match(rf"\s{{0,2}}[(\[（]\s*A?{re.escape(code)}\s*[)\]）]", after):
-        return True
+    own_code = re.match(rf"\s{{0,2}}[(\[（]\s*A?{re.escape(code)}\s*[)\]）]", after)
+    if own_code:
+        # 주석 뒤에 글자가 붙었으면 이름과 코드가 더 긴 낱말 한복판에 놓인 것이다. 다른 자리 조건이 맞아도 거부한다.
+        tail = text[end + own_code.end() : end + own_code.end() + 1]
+        return not (tail and (HANGUL_OR_ALNUM.match(tail) or HAN.match(tail)))
     before = text[max(0, start - NOTATION_LOOKBACK) : start].rsplit("\n", 1)[-1]
     if NOTATION_LABEL_RE.search(before) or NOTATION_MARKET_RE.search(before):
         return True
