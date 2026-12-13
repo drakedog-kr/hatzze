@@ -2329,8 +2329,15 @@ jobs:
       # 종목 상세의 시세 선(fetch_krx_price_history)도 같은 꼴이라 여기 함께 센다 — 선이 어제에서 멈출 뿐 화면은 멀쩡하다.
       # 테마 화면의 거래대금(fetch_krx_price_history · fetch_us_price_history)도 같다 — 칸이 지난 세션에 머문다.
       #
-      # ⚠️ 하루 실패는 다음 실행이 만회한다(전량을 다시 받는다). 며칠 연속 열리면 원천이
-      #    바뀐 것이니 스크립트 머리말부터 볼 것 — 주소가 `/service/` 없이 `_V2` 다.
+      # ⭐ 한 번 실패로는 이슈를 열지 않는다(2026-12-13 #858). 여기 스텝은 전부 다음 실행이 빈 날을 메운다(전량을 다시
+      #    받거나 이레~45일을 되돌아본다). 이 알림은 09-25~12-12 에 여덟 번 열렸고 일곱이 원천(KIND · KRX Open API ·
+      #    예탁원 저장)이 한 번 답하지 않은 것이라 다음 실행에서 스스로 돌아왔다. 실패 꼴이 매번 달라(403 · 타임아웃 ·
+      #    404 · 307) 스크립트에서 꼴을 하나씩 받아 주는 것으로는 계속 샜다. 그래서 요약 스텝이 꼴을 안 보고 스텝의
+      #    **마지막 성공**으로 가른다 — 이틀 넘게 성공이 없는 스텝만 알림에 싣는다(data-pipeline/common/step_health.py ·
+      #    표 pipeline_step_health · 마이그레이션 108). 그 안쪽 실패는 경고(`::warning`)만 남고 잡은 성공으로 끝난다.
+      # ⚠️ 판정을 못 하면(표가 없다 · DB 를 못 읽었다 · 파이썬이 죽었다 · 3분을 넘겼다) 예전처럼 실패를 전부 알린다.
+      #    알림을 놓치는 쪽보다 한 번 더 울리는 쪽이 낫다. 아래 ETF 알림도 같은 꼴이다.
+      # ⚠️ 이슈가 열리면 원천이 바뀐 것일 수 있으니 스크립트 머리말부터 볼 것 — 주소가 `/service/` 없이 `_V2` 다.
       #    "등록되지 않은 서비스키"는 활용신청이 풀린 것이지 키가 잘못된 게 아니다
       #    (스크립트가 그 메시지를 그대로 찍는다).
       - name: Summarize 배당주 수집
@@ -2348,13 +2355,30 @@ jobs:
 
           failed=0
           failed_list=""
+          pairs=()
           for i in "${!names[@]}"; do
             script="${names[$i]}"
             outcome="${outcomes[$i]}"
             echo "$script: $outcome"
             echo "| $script | $outcome |" >> "$GITHUB_STEP_SUMMARY"
+            pairs+=("$script=$outcome")
             [ "$outcome" = "success" ] || { failed=1; failed_list="${failed_list:+$failed_list, }$script"; }
           done
+
+          # 마지막 성공이 이틀 넘게 전인 스텝만 남긴다(위 주석). 성공한 스텝의 마지막 성공도 여기서 적으니 실패가 없어도 돈다.
+          # 판정 파일의 첫 줄이 0 · 1 이 아니면 판정하지 못한 것이다 — 위에서 센 그대로 전부 알린다.
+          verdict="$RUNNER_TEMP/step-health-dividend.txt"
+          rm -f "$verdict"
+          judged=""
+          if timeout 180 python data-pipeline/scripts/step_health.py --group dividend --label "배당주" --out "$verdict" "${pairs[@]}"; then
+            judged=$(sed -n 1p "$verdict" 2>/dev/null || true)
+          fi
+          if [ "$judged" = "0" ] || [ "$judged" = "1" ]; then
+            failed="$judged"
+            failed_list=$(sed -n 2p "$verdict")
+          else
+            echo "[알림 문턱] 판정하지 못했습니다 — 실패한 스텝을 전부 알립니다"
+          fi
 
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
           echo "DIVIDEND_FAILED_SCRIPTS=$failed_list" >> "$GITHUB_ENV"
@@ -2367,7 +2391,7 @@ jobs:
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           failed="${DIVIDEND_FAILED_SCRIPTS:-요약 탭에서 확인}"
           title="⚠️ 배당주 수집 중단"
-          note=$(printf '배당주 수집이 실패했습니다. /dividend 와 종목 페이지(배당 카드 · 관심 추이 시세 선) · 테마 화면(거래대금)은 그대로 뜨고 값만 조용히 낡습니다.\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s\n\n하루 실패는 다음 실행이 만회합니다. 며칠 연속 열리면 원천이 바뀐 것이니 `fetch_kr_dividends.py` · `calculate_kr_dividend_stats.py` · `fetch_us_dividends.py` 머리말부터 보세요.' \
+          note=$(printf '배당주 수집이 실패했습니다. /dividend 와 종목 페이지(배당 카드 · 관심 추이 시세 선) · 테마 화면(거래대금)은 그대로 뜨고 값만 조용히 낡습니다.\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s\n\n이 이슈는 한 번 실패로는 열리지 않습니다. 실패한 스텝의 마지막 성공이 이틀 넘게 전일 때만 열리고, 괄호 안이 그 마지막 성공입니다(`data-pipeline/common/step_health.py`). 괄호가 없으면 마지막 성공을 못 읽어 실패한 스텝을 전부 실은 것입니다(표 `pipeline_step_health` · 마이그레이션 108). 원천이 바뀐 것일 수 있으니 `fetch_kr_dividends.py` · `calculate_kr_dividend_stats.py` · `fetch_us_dividends.py` 머리말부터 보세요.' \
             "$(date -u '+%Y-%m-%d %H:%M')" "$failed" "$run_url")
           existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
@@ -2414,6 +2438,7 @@ jobs:
 
       # ── ETF 수집 전용 알림 ──────────────────────────────────────────────
       # /etf 는 죽어도 표가 그대로 뜨고 기준일만 안 움직인다 — 배당과 같은 조용한 낡음이다.
+      # 배당 알림과 같이 한 번 실패로는 이슈를 열지 않는다 — 마지막 성공이 이틀 넘게 전인 스텝만 싣는다(위 배당 요약 주석).
       - name: Summarize ETF 수집
         id: etf_health
         if: always()
@@ -2429,13 +2454,30 @@ jobs:
 
           failed=0
           failed_list=""
+          pairs=()
           for i in "${!names[@]}"; do
             script="${names[$i]}"
             outcome="${outcomes[$i]}"
             echo "$script: $outcome"
             echo "| $script | $outcome |" >> "$GITHUB_STEP_SUMMARY"
+            pairs+=("$script=$outcome")
             [ "$outcome" = "success" ] || { failed=1; failed_list="${failed_list:+$failed_list, }$script"; }
           done
+
+          # 마지막 성공이 이틀 넘게 전인 스텝만 남긴다(위 주석). 성공한 스텝의 마지막 성공도 여기서 적으니 실패가 없어도 돈다.
+          # 판정 파일의 첫 줄이 0 · 1 이 아니면 판정하지 못한 것이다 — 위에서 센 그대로 전부 알린다.
+          verdict="$RUNNER_TEMP/step-health-etf.txt"
+          rm -f "$verdict"
+          judged=""
+          if timeout 180 python data-pipeline/scripts/step_health.py --group etf --label "ETF 자금 흐름" --out "$verdict" "${pairs[@]}"; then
+            judged=$(sed -n 1p "$verdict" 2>/dev/null || true)
+          fi
+          if [ "$judged" = "0" ] || [ "$judged" = "1" ]; then
+            failed="$judged"
+            failed_list=$(sed -n 2p "$verdict")
+          else
+            echo "[알림 문턱] 판정하지 못했습니다 — 실패한 스텝을 전부 알립니다"
+          fi
 
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
           echo "ETF_FAILED_SCRIPTS=$failed_list" >> "$GITHUB_ENV"
@@ -2448,7 +2490,7 @@ jobs:
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           failed="${ETF_FAILED_SCRIPTS:-요약 탭에서 확인}"
           title="⚠️ ETF 자금 흐름 수집 중단"
-          note=$(printf 'ETF 자금 흐름 수집이 실패했습니다. /etf 와 ETF 상세는 그대로 뜨고 값만 조용히 낡습니다.\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s\n\n흐름은 다음 실행이 최근 이레를 되돌아보며 메웁니다. 이레 넘게 연달아 열리면 1년 합에 구멍이 나니 `fetch_etf_flows.py` 머리말부터 보세요(KRX 가 거래일을 비워 주는 날 · 휴장일 판정).' \
+          note=$(printf 'ETF 자금 흐름 수집이 실패했습니다. /etf 와 ETF 상세는 그대로 뜨고 값만 조용히 낡습니다.\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s\n\n이 이슈는 한 번 실패로는 열리지 않습니다. 실패한 스텝의 마지막 성공이 이틀 넘게 전일 때만 열리고, 괄호 안이 그 마지막 성공입니다(`data-pipeline/common/step_health.py`). 괄호가 없으면 마지막 성공을 못 읽어 실패한 스텝을 전부 실은 것입니다(표 `pipeline_step_health` · 마이그레이션 108). 흐름은 다음 실행이 최근 이레를 되돌아보며 메웁니다. 이레 넘게 이어지면 1년 합에 구멍이 나니 `fetch_etf_flows.py` 머리말부터 보세요(KRX 가 거래일을 비워 주는 날 · 휴장일 판정).' \
             "$(date -u '+%Y-%m-%d %H:%M')" "$failed" "$run_url")
           existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
