@@ -25,6 +25,7 @@ from collections.abc import Callable
 from datetime import date
 
 from common.retry import backoff_delay
+from common.step_health import mark_overdue
 
 UA = "hatzze/1.0 (+https://hatzze.fun; contact: support@hatzze.fun)"
 # 법인명이 종목명·발행사명 어느 쪽과도 안 맞는 곳. 이름이 바뀐 회사다(2026-09-13).
@@ -48,6 +49,9 @@ RETRY_STATUSES = frozenset({403, 429})
 # 경고만 남기고 스텝을 성공으로 끝낸다(skip_blocked). 더 오래 못 받았거나 막힌 게 아닌 실패(페이지가 바뀜 등)는 예전처럼
 # 실패로 끝나 알림이 열린다. 이슈 #815 · #819 · #820 · #823 · #831 · #832 가 전부 '하루 막힘'이었고 잃은 자료는 없었다.
 # ⛔ 막힌 IP 를 피해 가는 길(가정용 프록시 · IP 돌리기)은 쓰지 않는다 — 봇 차단 회피다.
+# ⭐ 배당 잡에서는 '막힌 게 아닌 실패'도 한 번으로는 이슈가 안 열린다(2026-12-13 #858). 12-12 저녁에 KIND 가 307 을 줬는데
+#    위 분류로는 막힘이 아니라 세 스텝이 바로 실패했다. 꼴을 더 받아 주는 대신 알림 스텝이 스텝의 마지막 성공으로 가른다
+#    (common/step_health.py). 막힌 채 이틀을 넘겨 실패로 끝나는 자리는 '이미 낡음'으로 표시해 거기서 이틀을 또 안 기다린다.
 STALE_AFTER_DAYS = 2
 _last_failure: str | None = None  # 마지막 request 가 None 을 준 까닭: "blocked"(403 · 429 · 5xx · 연결 실패만) · "http"(그 밖의 4xx)
 
@@ -109,6 +113,8 @@ def skip_blocked(label: str, today: date, last_ok: Callable[[], date | None]) ->
     days = (today - last_ok).days
     if days > STALE_AFTER_DAYS:
         print(f"[KIND] {label}: 막혀서 못 받았고 마지막으로 받은 날이 {last_ok}({days}일 전)입니다 — 실패로 끝냅니다")
+        # 여기까지 온 실패는 이미 이틀을 참은 것이다. 알림 판정이 이틀을 또 기다리지 않게 한다(common/step_health.py).
+        mark_overdue()
         return False
     msg = f"{label}: KIND 가 이 러너를 막아 이번엔 건너뜁니다. 마지막으로 받은 날 {last_ok}({days}일 전) · 다음 실행이 다시 받습니다"
     print(f"[KIND] {msg}")

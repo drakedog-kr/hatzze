@@ -55,6 +55,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from common.krx_client import krx_get  # noqa: E402
+from common.step_health import mark_overdue  # noqa: E402
 from common.supabase_client import execute_with_retry, get_client  # noqa: E402
 from common.timeutil import business_days, today_kst  # noqa: E402
 
@@ -254,6 +255,8 @@ def main() -> None:
     if stale <= STALE_ALERT_DAYS:
         print(f"[ETF] 새로 받은 날이 없습니다. 표는 {seen} 까지 있어 {stale}일 됐고 {STALE_ALERT_DAYS}일 안쪽이라 다음 실행이 만회합니다.")
         return
+    # 여기까지 온 실패는 이미 STALE_ALERT_DAYS 를 참은 것이다 — 알림 판정이 유예 없이 알린다(common/step_health.py).
+    mark_overdue()
     raise RuntimeError(f"ETF 표가 {seen} 에 멈춰 {stale}일 됐다")
 
 

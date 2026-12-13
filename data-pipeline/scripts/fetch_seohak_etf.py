@@ -46,6 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from common.krx_client import krx_get  # noqa: E402
+from common.step_health import mark_overdue  # noqa: E402
 from common.supabase_client import execute_with_retry, get_client  # noqa: E402
 
 # 담는 낱말. `미국` 과 미국 대표기업 이름.
@@ -205,6 +206,8 @@ def main() -> None:
                 f"있어 {stale}일 됐고 {STALE_ALERT_DAYS}일 안쪽이라 다음 실행이 만회합니다."
             )
             return
+        # 여기까지 온 실패는 이미 STALE_ALERT_DAYS 를 참은 것이다 — 알림 판정이 유예 없이 알린다(common/step_health.py).
+        mark_overdue()
         raise RuntimeError(
             f"ETF 자료를 하나도 못 받았고 표가 {seen} 에서 {stale}일 멈춰 있다"
         )
