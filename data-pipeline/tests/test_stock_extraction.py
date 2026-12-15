@@ -2131,3 +2131,42 @@ def test_scan_854_tickers_are_not_matching_keys():
     from config.us_stock_extraction import US_NAMES
 
     assert not {"S", "TM", "ANT", "KSS", "SYM", "SAIL"} & set(US_NAMES)
+
+
+# ── 2026-12-14 스캔(이슈 #860): 모덱서스(옛 모딘) ──
+# 사례는 코퍼스의 실제 문장이다. 근거와 수치는 config/us_stock_extraction.py 의 US_NAMES 주석.
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[1보] 삼성전자, 미국 데이터센터 냉각업체 모덱서스 19조원에 지분 100% 인수",
+        "모덱서스(MOD) | +22.70% 삼성전자가 미국 데이터센터",
+        "상승 종목\n• 모덱서스 솔루션스 +54.91%\n• 리게티 컴퓨팅 +7.96%",
+        "*SAMSUNG TO BUY FULL STAKE IN MODEXUS SOLUTIONS FOR $14.46B",
+        # 정식 이름을 붙여 쓴 꼴
+        "데이터센터 냉각업체 모덱서스솔루션스(+32.6%)는 삼성전자의 약 150억 달러 인수 막바지 협상 보도에",
+        "삼성전자[005930]가 미국 모덱서스솔루션을 144억6천만달러에 인수하기로 했다.",
+        "📈 모딘매뉴팩처링 (+50) 미국 데이터센터 냉각업체 인수 추진",
+        # 2026-11 사명 변경 전 이름
+        "제목 : 모딘 매뉴팩처링, 1분기 순매출 28% 증가한 8억 7410만 달러 기록",
+        "냉각설비 관련 모딘(-21.43%)도 급락.",
+        "[차선호주] Modine Manufacturing(MOD) | 현재가 $190.7",
+    ],
+)
+def test_modexus_and_its_old_name_are_mod(us_tagger, text):
+    assert "MOD" in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 모딘의 자동차 열관리 사업부를 인수한 젠섬(THRM) 기사
+        "제목 : 젠섬, 3분기 매출 4억 510만 달러·적자 전환…모다인 사업부 인수 반영해 연간 전망치 상향",
+        # 티커와 글자만 같은 다른 낱말
+        "커리어 전반에 걸쳐 영국 국방부(MOD), 주요 방산 계약업체, 정부",
+        "LSI, MOD 합병(12월)으로 상사 부진을 레저/AM 부문 성장(+130억원)으로 상쇄",
+    ],
+)
+def test_other_mods_are_not_modexus(us_tagger, text):
+    assert "MOD" not in us_tagger(text)

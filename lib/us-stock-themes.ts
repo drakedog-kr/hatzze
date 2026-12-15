@@ -34,7 +34,7 @@ export const US_THEMES: Record<string, string[]> = {
   "메모리": ["MU", "SNDK", "WDC", "STX"],
   "반도체 장비·소재": ["ASML", "LRCX", "KLAC", "AMAT", "TER", "FORM", "AMKR", "COHR", "LITE", "GLW", "SNPS", "CDNS", "CLS", "CIEN"],
   "빅테크": ["GOOGL", "AMZN", "AAPL", "META", "MSFT", "NFLX"],
-  "AI 인프라·클라우드": ["ORCL", "PLTR", "CRWV", "NBIS", "SMCI", "DELL", "ANET", "VRT", "IREN", "WULF", "EQIX", "DLR", "IBM", "CSCO", "NOK", "NTAP", "APLD", "ANT"],
+  "AI 인프라·클라우드": ["ORCL", "PLTR", "CRWV", "NBIS", "SMCI", "DELL", "ANET", "VRT", "IREN", "WULF", "EQIX", "DLR", "IBM", "CSCO", "NOK", "NTAP", "APLD", "MOD", "ANT"],
   "소프트웨어": ["CRM", "NOW", "ADBE", "SNOW", "DDOG", "NET", "PANW", "CRWD", "TEAM", "APP", "TTD", "RDDT", "RBLX", "SHOP", "ZBRA", "APH", "OKTA", "WDAY", "INTU", "ZS", "MDB", "FTNT", "RBRK", "SAIL", "S", "ADSK"],
   "전기차·자율주행": ["TSLA", "RIVN", "NIO", "XPEV", "GM", "F", "STLA", "UBER", "LI", "HMC", "TM", "LCID", "CVNA", "APTV"],
   "전력·원자력": ["SMR", "OKLO", "CEG", "VST", "NRG", "NEE", "GEV", "PWR", "ETN", "CCJ", "HON", "FSLR", "ENPH", "BE", "FRMI"],
