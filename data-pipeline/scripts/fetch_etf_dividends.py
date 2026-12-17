@@ -40,6 +40,17 @@ ACE 104 · PLUS 76 · SOL 70 · KIWOOM 63 · HANARO 34 …).
 ⚠️ 2026-09-13~16 은 미래에셋 TIGER 사이트만 받았다(운용사 열 곳 페이지가 JS·502 라 못 넣는다고 적었던 것은 SEIBro 를 안 찔러
    본 탓이다). 공개 화면의 공시 사실(분배금·지급일)을 옮기는 것이고 출처(한국예탁결제원)는 투자 유의사항 '데이터 출처'에 적혀 있다.
 
+## 세이브로를 못 받은 날
+
+미국 ETF 를 저장한 뒤 **실패로 끝낸다**(fail_without_kr). 국내 행은 표에 있던 그대로 남는다 — 분배금도 종가도 안 움직인다.
+한 번 실패로는 알림이 안 열린다. 표의 국내 값이 이틀을 넘게 낡았을 때 열린다(common/step_health.py).
+⚠️ 예전엔 '건너뜁니다' 한 줄만 찍고 성공으로 끝냈다. 2026-12-15 저녁부터 세이브로가 러너에 자료를 안 줬는데 다섯 번이 모두
+   성공으로 적혔다. 12-16 · 12-17 에 지급된 102건이 지난 1년 합에 안 들어가 98종목의 1년 분배금이 낡았고, 처음 지급한
+   아홉 종목이 표에 없었다. 이틀 뒤 다른 이슈를 보다가 알았다.
+이틀인 까닭: 2026-09-16 ~ 12-17 에 결과가 남은 164번 중 못 받은 것은 아홉 번이다. 네 번은 다음 실행이나 그다음 실행에서
+받았고(받은 날 사이가 가장 벌어진 것이 이틀), 나머지 다섯이 위 건이다. 기준일에서 지급일까지는 중앙 4일 · 길어야 7일이라,
+기준일이 몰리는 15일 · 말일이 그 사이에 끼면 지급일이 지나도록 달력에 안 뜨는 건이 생긴다.
+
 실행:
     cd data-pipeline && source .venv/bin/activate
     python scripts/fetch_etf_dividends.py --dry-run [--dump rows.json]
@@ -66,6 +77,8 @@ from common.carry_quote import carry_close, fx_or_last, load_last_quotes  # noqa
 from common.config import FINNHUB_API_KEY  # noqa: E402
 from common.fx import usdkrw  # noqa: E402
 from common.krx_client import krx_get  # noqa: E402
+from common.seibro import describe, is_service_reply, snippet  # noqa: E402
+from common.step_health import STALE_AFTER_DAYS, mark_overdue  # noqa: E402
 from common.stockanalysis import PageChanged, dividend_page, trailing  # noqa: E402
 from common.supabase_client import execute_with_retry, get_client, load_all  # noqa: E402
 from common.timeutil import today_kst  # noqa: E402
@@ -160,7 +173,7 @@ def quote(ticker: str, key: str) -> tuple[float, str] | None:
 
 
 def seibro_call(action: str, start: int, frm: date, to: date) -> str | None:
-    """분배금지급현황 서비스 한 번. 못 받으면 None. 날짜는 기준일 범위(양끝 포함)."""
+    """분배금지급현황 서비스 한 번. 못 받으면 None 이고 이유를 로그에 적는다. 날짜는 기준일 범위(양끝 포함)."""
     body = (
         f'<reqParam action="{action}" task="{SEIBRO_TASK}">'
         f'<START_PAGE value="{start}"/><END_PAGE value="{start + SEIBRO_PAGE - 1}"/>'
@@ -171,9 +184,15 @@ def seibro_call(action: str, start: int, frm: date, to: date) -> str | None:
     for attempt in (1, 2, 3):
         try:
             with urllib.request.urlopen(urllib.request.Request(SEIBRO_URL, data=body.encode("utf-8"), headers=SEIBRO_HEADERS), timeout=40) as r:
-                return r.read().decode("utf-8", "ignore")
-        except (OSError, http.client.HTTPException):
+                raw = r.read()
+                text = raw.decode("utf-8", "ignore")
+                if is_service_reply(text):
+                    return text
+                print(f"  ⚠️ SEIBro {frm:%Y-%m} 서비스 답이 아닌 것을 받았습니다 — {describe(r, raw)}")
+                return None
+        except (OSError, http.client.HTTPException) as exc:
             if attempt == 3:
+                print(f"  ⚠️ SEIBro {frm:%Y-%m} 세 번 다 끊겼습니다 — {type(exc).__name__}: {str(exc)[:120]}")
                 return None
             time.sleep(3)
     return None
@@ -192,9 +211,12 @@ def seibro_month(year: int, month: int) -> list[dict] | None:
     """
     frm = date(year, month, 1)
     to = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
-    head = seibro_call("exerInfoDtramtPayStatPlistCnt", 1, frm, to)
-    m = re.search(r'LIST_CNT value="(\d+)"', head or "")
+    count = seibro_call("exerInfoDtramtPayStatPlistCnt", 1, frm, to)
+    if count is None:
+        return None
+    m = re.search(r'LIST_CNT value="(\d+)"', count)
     if m is None:
+        print(f"  ⚠️ SEIBro {year}-{month:02d} 답에 건수 칸이 없습니다 — 앞부분 {snippet(count)!r}")
         return None
     total = int(m.group(1))
     out: list[dict] = []
@@ -242,7 +264,7 @@ def seibro_history(today: date) -> list[dict] | None:
     for i in range(SEIBRO_MONTHS):
         rows = seibro_month(y, m)
         if rows is None or (i > 0 and len(rows) < SEIBRO_MIN_ROWS_PER_MONTH):
-            print(f"  ⚠️ SEIBro {y}-{m:02d}: {'못 받음' if rows is None else f'{len(rows)}건뿐'} — 국내 ETF 를 건너뜁니다")
+            print(f"  ⚠️ SEIBro {y}-{m:02d}: {'못 받음' if rows is None else f'{len(rows)}건뿐'} — 국내 ETF 를 싣지 않습니다")
             return None
         out.extend(r for r in rows if r["kind"] not in SEIBRO_SKIP_KINDS)
         m -= 1
@@ -346,6 +368,28 @@ def kr_young(today: date, db) -> tuple[set[str] | None, set[str]]:
         return None, stored_estimated(db)
     print(f"[ETF] 1년 전 KRX ETF 목록 {old[0]} · {len(listed)}종목")
     return listed, set()
+
+
+def kr_last_received(db) -> date | None:
+    """표에 있는 국내 행을 마지막으로 실은 날(computed_for). 국내 행이 없으면 None."""
+    rows = execute_with_retry(db.table(TABLE).select("computed_for").eq("market", "KR").order("computed_for", desc=True).limit(1)).data
+    return date.fromisoformat(str(rows[0]["computed_for"])[:10]) if rows else None
+
+
+def fail_without_kr(db, today: date, why: str) -> None:
+    """국내를 한 종목도 못 실은 실행을 실패로 끝낸다(머리말 '세이브로를 못 받은 날'). 미국을 저장한 뒤에 부른다.
+
+    유예는 알림을 여는 쪽이 준다(common/step_health.judge — 마지막 성공이 이틀 넘게 전일 때만). 여기서는 표가 이미 그만큼
+    낡았을 때만 표시를 남긴다. 마지막 성공 기록이 실제로 받은 날보다 늦을 수 있어서다(국내를 건너뛴 실행도 성공으로
+    적히던 때의 기록).
+    """
+    last = kr_last_received(db)
+    if last is None:
+        raise RuntimeError(f"국내 ETF 분배금을 하나도 못 실었고({why}) 표에도 국내 행이 없다")
+    days = (today - last).days
+    if days > STALE_AFTER_DAYS:
+        mark_overdue()
+    raise RuntimeError(f"국내 ETF 분배금을 하나도 못 실었다({why}). 표의 국내 값은 {last} 에 받은 것이다({days}일 전)")
 
 
 def cadence_of(n: int) -> str | None:
@@ -525,6 +569,8 @@ def main() -> None:
         if stale:
             execute_with_retry(db.table(TABLE).delete().in_("code", stale))
             print(f"[Supabase] {market} 에서 이번에 안 나온 {len(stale)}행 삭제: {stale[:8]}{' …' if len(stale) > 8 else ''}")
+    if not kr_count:
+        fail_without_kr(db, today, "세이브로를 못 받음" if kr_hist is None else "세이브로는 받았지만 시세가 붙은 종목이 없음")
 
 
 if __name__ == "__main__":

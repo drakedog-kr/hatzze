@@ -78,7 +78,10 @@ def _run(monkeypatch, pages, stored):
     monkeypatch.setattr(etf, "FINNHUB_API_KEY", None)
     monkeypatch.setattr(etf, "US_ETFS", [_etf(c) for c in codes])
     monkeypatch.setattr(etf, "dividend_page", history)
-    etf.main()
+    monkeypatch.setattr(etf, "kr_last_received", lambda _db: TODAY)
+    # 국내를 못 실은 실행은 미국을 저장한 뒤 실패로 끝난다(test_seibro_missing.py). 여기서 보는 것은 그 저장이다.
+    with pytest.raises(RuntimeError, match="국내 ETF 분배금을 하나도 못 실었다"):
+        etf.main()
     return db
 
 
