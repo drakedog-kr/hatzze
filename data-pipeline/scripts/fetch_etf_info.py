@@ -29,13 +29,17 @@ full_code 와 같다(KR70182R0003 · KR70246X0009). 받을 것이 그 둘뿐이�
 
 ## 세이브로가 안 받는 날
 
-KODEX 200 은 종목 루프 **앞에서** 먼저 받아 본다. 끊기면(시간 초과 · 연결 끊김) 저쪽이 잠깐 안 받는 것이라 이번 실행은
-아무것도 안 하고 끝낸다 — 분배금 수집(fetch_etf_dividends.py)이 세이브로를 못 받은 날 국내 ETF 를 건너뛰는 것과 같은 처리다.
-빈 응답(앞 칸 없음)이면 저쪽 화면이 바뀐 것이라 죽는다.
+KODEX 200 은 종목 루프 **앞에서** 먼저 받아 본다. 못 받으면 종목을 하나도 안 걸고 실패로 끝낸다. 한 번 실패로는 알림이 안
+열리고, 마지막 성공이 이틀 넘게 전일 때 열린다(common/step_health.py). 못 받은 꼴은 셋이고 로그가 가른다.
+  - 끊김(시간 초과 · 연결 끊김)
+  - 서비스 답이 아닌 것(차단 안내 · 점검 화면). 상태 코드와 앞부분을 적는다(common/seibro.py)
+  - 서비스 답인데 KODEX 200 의 칸이 없음. 서울에서도 이러면 칸 이름이 바뀐 것이다
+2026-12-15 저녁부터 러너가 다섯 번 내리 못 받았는데 '화면 구조가 바뀌었다'고만 적었다. 서울에서 같은 요청은 정상이었다.
 2026-10-14 아침(08:21~08:40 KST) 세이브로가 러너에 답하지 않았다. 그때는 KODEX 200 을 실패가 난 **뒤에** 받아 봤어서
 여섯 종목 × 2분(40초 × 세 번)을 기다린 끝에 '화면 구조가 바뀌었다'는 틀린 말로 죽었다(이슈 #729). 스텝 시간 상한이 15분이라,
 묵은 행을 400개씩 다시 받는 날 끊기면 루프가 상한에 걸려 잘린다 — 그래서 앞에서 본다.
-⚠️ 세이브로가 러너를 며칠씩 막으면 알림 없이 새 ETF 의 기본 정보만 늦는다(분배금 수집도 같다). 다음 실행마다 다시 걸어 본다.
+⚠️ 예전엔 끊긴 날을 성공으로 끝냈다(한 번 끊겼다고 이슈가 열리던 때의 처리). 그러면 며칠을 끊겨도 알림이 없다. 지금은 알림을
+   여는 쪽이 이틀을 참으므로 여기서는 실패로 끝낸다(2026-12-17).
 
 ## 며칠마다 다시 받나
 
@@ -62,6 +66,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from common.seibro import describe, is_service_reply, snippet  # noqa: E402
 from common.supabase_client import execute_with_retry, get_client  # noqa: E402
 
 TABLE = "etf_info"
@@ -81,7 +86,7 @@ CHUNK = 500
 # 이만큼 넘게 실패하면 저쪽 화면이 바뀐 것이다 — 조용히 넘어가지 말고 죽는다. 실패가 FAIL_MIN 보다 적으면 비율을 안 본다(머리말 '세이브로에 없는 ETF').
 FAIL_RATIO_LIMIT = 0.2
 FAIL_MIN = 10
-# 늘 있는 ETF(KODEX 200) — 루프 앞에서 먼저 받아 본다. 끊기면 이번 실행을 건너뛰고, 빈 응답이면 죽는다(머리말 '세이브로가 안 받는 날').
+# 늘 있는 ETF(KODEX 200) — 루프 앞에서 먼저 받아 본다. 못 받으면 실패로 끝낸다(머리말 '세이브로가 안 받는 날').
 CANARY = "069500"
 
 
@@ -126,7 +131,8 @@ def to_row(code: str, info: dict[str, str]) -> dict | None:
     }
 
 
-def fetch_info(isin: str) -> dict[str, str] | None:
+def fetch_reply(isin: str) -> str | None:
+    """ETF종합정보 서비스 한 번. 끊기거나 서비스 답이 아니면 None 이고 이유를 로그에 적는다."""
     body = (
         f'<reqParam action="{ACTION}" task="{TASK}"><isin value="{isin}"/>'
         '<MENU_NO value="180"/><W2XPATH value="/IPORTAL/user/etf/BIP_CNTS06032V.xml"/></reqParam>'
@@ -135,12 +141,33 @@ def fetch_info(isin: str) -> dict[str, str] | None:
         try:
             req = urllib.request.Request(URL, data=body.encode("utf-8"), headers=HEADERS)
             with urllib.request.urlopen(req, timeout=40) as r:
-                return parse_info(r.read().decode("utf-8", "ignore"))
+                raw = r.read()
+                text = raw.decode("utf-8", "ignore")
+                if is_service_reply(text):
+                    return text
+                print(f"[경고] {isin} 세이브로가 서비스 답이 아닌 것을 보냈습니다 — {describe(r, raw)}")
+                return None
         except Exception as exc:  # noqa: BLE001 — 끊김 · 타임아웃은 두 번 더 걸어 본다
             if attempt == 2:
                 print(f"[경고] {isin} 세이브로 실패: {exc}")
             time.sleep(1 + attempt)
     return None
+
+
+def fetch_info(isin: str) -> dict[str, str] | None:
+    """그 ETF 의 앞 칸. 못 받으면 None, 세이브로에 없는 종목이면 이름 칸이 없는 dict."""
+    reply = fetch_reply(isin)
+    return parse_info(reply) if reply is not None else None
+
+
+def check_canary() -> None:
+    """KODEX 200 을 받아 본다. 못 받으면 예외 — 나머지 종목도 못 받을 날이라 하나도 안 건다."""
+    reply = fetch_reply(to_isin(CANARY))
+    if reply is None:
+        raise RuntimeError("세이브로에서 KODEX 200 을 못 받았다(바로 위 경고에 받은 것이 있다). 이번엔 하나도 안 받고 다음 실행이 다시 건다")
+    if to_row(CANARY, parse_info(reply)) is None:
+        print(f"[경고] KODEX 200 의 답에 이름 칸이 없습니다 — 앞부분 {snippet(reply)!r}")
+        raise RuntimeError("세이브로 답에 KODEX 200 의 칸이 없다. 서울에서 같은 요청을 보내 볼 것 — 거기서도 없으면 칸 이름이 바뀐 것이다")
 
 
 def page_all(db, build) -> list[dict]:
@@ -188,12 +215,7 @@ def main() -> None:
     if not todo:
         return
 
-    probe = fetch_info(to_isin(CANARY))
-    if probe is None:
-        print("[경고] 세이브로가 KODEX 200 에도 답하지 않습니다(끊김 · 시간 초과) — 이번 실행은 건너뜁니다. 다음 실행이 다시 받습니다")
-        return
-    if to_row(CANARY, probe) is None:
-        raise RuntimeError("세이브로 ETF종합정보 — KODEX 200 이 빈 응답이다. 화면 구조가 바뀌었는지 볼 것")
+    check_canary()
 
     rows: list[dict] = []
     missed: list[str] = []

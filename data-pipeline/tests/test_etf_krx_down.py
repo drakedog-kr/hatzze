@@ -10,6 +10,8 @@
 import sys
 from datetime import date
 
+import pytest
+
 import fetch_etf_dividends as etf
 
 TODAY = date(2026, 10, 10)
@@ -61,7 +63,7 @@ def _last(close):
     return {"close": close, "price_date": "2026-10-08" if close else None, "usdkrw": None, "usdkrw_date": None}
 
 
-def _run(monkeypatch, latest, codes, last, stored):
+def _run(monkeypatch, latest, codes, last, stored, fails=None):
     db = _DB(stored)
     monkeypatch.setattr(sys, "argv", ["fetch_etf_dividends.py"])
     monkeypatch.setattr(etf, "today_kst", lambda: TODAY)
@@ -75,7 +77,12 @@ def _run(monkeypatch, latest, codes, last, stored):
     monkeypatch.setattr(etf, "FINNHUB_API_KEY", None)
     monkeypatch.setattr(etf, "US_ETFS", [])
     monkeypatch.setattr(etf, "MIN_ROWS_TO_PRUNE", 2)
-    etf.main()
+    if fails is None:
+        etf.main()
+    else:
+        monkeypatch.setattr(etf, "kr_last_received", lambda _db: TODAY)
+        with pytest.raises(RuntimeError, match=fails):
+            etf.main()
     return db
 
 
@@ -97,8 +104,9 @@ def test_krx_down_keeps_only_codes_with_yesterday_close(monkeypatch):
 
 def test_krx_down_and_table_unread_writes_no_kr(monkeypatch):
     # 어제 표까지 못 읽은 날은 국내를 하나도 안 싣는다. 국내가 문턱 밑이라 정리도 안 해 어제 행이 그대로 남는다.
+    # 세이브로는 받았어도 국내가 안 움직였으니 실패로 끝난다.
     codes = ["069500", "091160", "448600"]
-    db = _run(monkeypatch, None, codes, {}, {"KR": codes})
+    db = _run(monkeypatch, None, codes, {}, {"KR": codes}, fails="시세가 붙은 종목이 없음")
     assert db.upserted == [] and db.deleted == []
 
 
