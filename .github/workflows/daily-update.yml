@@ -1708,7 +1708,7 @@ jobs:
           # ⚠️ 본문은 **한 줄**로 둔다. 여러 줄로 적으면 이어지는 줄이 1열에 놓여
           #    블록 스칼라가 거기서 끊기고, 워크플로 파일 전체가 파싱에 실패한다
           #    (그러면 이 잡만이 아니라 그날 파이프라인이 통째로 안 돈다).
-          note=$(printf '카더라 화면을 채우는 집계 스텝이 실패했습니다. 그 시점의 값이 화면에 그대로 남아 있습니다(수집 자체는 별개이며, 그쪽이 멀쩡하면 원문은 계속 쌓입니다).\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s%b\n\n먼저 볼 것: job 로그의 해당 스텝 traceback.\n\n`statement timeout(57014)` 이라면 **전에 겪은 그것과는 다른 원인입니다.** 10만 행대 표 셋(`telegram_messages`·`telegram_message_analysis`·`telegram_message_stocks`)을 읽는 자리는 2026-08-13 에 전부 키셋으로 옮겼습니다(`common/supabase_client.load_keyset`). 남은 OFFSET 은 `stocks`·`telegram_channels` 같은 작은 표뿐이고, `calculate_channel_influence` 의 `count=exact` 도 같은 날 실측으로 콜드 0.34초·웜 0.06초라 후보가 아닙니다.\n\n일곱 스텝 모두 전량 재계산이라 **다음 실행이 성공하면 과거분까지 저절로 복구**됩니다. 며칠 연속 열리면 그때는 미루지 말 것.' \
+          note=$(printf '카더라 화면을 채우는 집계 스텝이 실패했습니다. 그 시점의 값이 화면에 그대로 남아 있습니다(수집 자체는 별개이며, 그쪽이 멀쩡하면 원문은 계속 쌓입니다).\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s%b\n\n먼저 볼 것: job 로그의 해당 스텝 traceback.\n\n`statement timeout(57014)` 이라면 **전에 겪은 그것과는 다른 원인입니다.** 10만 행대 표 셋(`telegram_messages`·`telegram_message_analysis`·`telegram_message_stocks`)을 읽는 자리는 2026-08-13 에 전부 키셋으로 옮겼습니다(`common/supabase_client.load_keyset`). 남은 OFFSET 은 `stocks`·`telegram_channels` 같은 작은 표뿐이고, `calculate_channel_influence` 의 `count=exact` 도 같은 날 실측으로 콜드 0.34초·웜 0.06초라 후보가 아닙니다.\n\n`BrokenBodyError` 라면 Supabase 가 본문이 깨진 응답을 네 번 내리 준 것입니다. 오류 문장에 응답 코드와 본문 앞뒤가 있습니다(`common/supabase_client.check_read_body` 주석).\n\n일곱 스텝 모두 전량 재계산이라 **다음 실행이 성공하면 과거분까지 저절로 복구**됩니다. 며칠 연속 열리면 그때는 미루지 말 것.' \
             "$(date -u '+%Y-%m-%d %H:%M')" "$failed" "$run_url" "${KR_EXTRACT_NOTE:-}")
           existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
@@ -1892,7 +1892,7 @@ jobs:
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           failed="${US_FAILED_SCRIPTS:-요약 탭에서 확인}"
           title="⚠️ 미장 카더라 집계 중단"
-          note=$(printf '미장 스텝이 실패했습니다. 미국 종목 언급·집계가 그 시점에 멈춰 있습니다(국내는 영향 없습니다).\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s%b\n\n먼저 볼 것: job 로그의 해당 스텝 traceback. 지금까지 나온 고장은 `statement timeout(57014)` 하나이고, 원인은 전량 조회의 페이징이었다(load_messages 주석 참고).\n\n모든 스텝이 전량 재계산이라 **다음 실행이 성공하면 과거분까지 저절로 복구**됩니다. 며칠 연속 열리면 그때는 조회가 표 크기를 못 버티는 것이니 페이징·창을 볼 것.' \
+          note=$(printf '미장 스텝이 실패했습니다. 미국 종목 언급·집계가 그 시점에 멈춰 있습니다(국내는 영향 없습니다).\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s%b\n\n먼저 볼 것: job 로그의 해당 스텝 traceback. `statement timeout(57014)` 이라면 전에는 전량 조회의 페이징이 원인이었습니다(load_messages 주석).\n\n`BrokenBodyError` 라면 Supabase 가 본문이 깨진 응답을 네 번 내리 준 것입니다. 오류 문장에 응답 코드와 본문 앞뒤가 있습니다(`common/supabase_client.check_read_body` 주석).\n\n모든 스텝이 전량 재계산이라 **다음 실행이 성공하면 과거분까지 저절로 복구**됩니다. 며칠 연속 열리면 그때는 조회가 표 크기를 못 버티는 것이니 페이징·창을 볼 것.' \
             "$(date -u '+%Y-%m-%d %H:%M')" "$failed" "$run_url" "${US_EXTRACT_NOTE:-}")
           existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then

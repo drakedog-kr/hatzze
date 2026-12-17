@@ -61,6 +61,9 @@ def execute_with_retry(q):
     **쓰기에도 감싼다**(2026-11-04). 저녁 배당 잡에서 예탁원 배당 기록 upsert 가 500행씩 144번 중
     4번째에 Cloudflare 502 한 번을 받고 스텝째 죽었다(#804 · 코드는 문자열 '502'). 그 자리가 쓰기라
     읽기만 감싼 10-15 보강이 못 잡았다. 실행마다 요청을 수백 번 보내는 스크립트일수록 맞는다.
+
+    **성공(2xx)인데 본문이 온전하지 않은 응답도 다시 던진다**(2026-12-17). 그런 응답은 예외가 아니라서 여기까지
+    올라오지 않는다. get_client 가 만든 클라이언트가 받는 즉시 BrokenBodyError 로 바꿔 준다(check_read_body 주석).
     """
     for attempt in range(TRANSPORT_RETRIES + 1):
         try:
@@ -71,10 +74,15 @@ def execute_with_retry(q):
             if attempt == TRANSPORT_RETRIES:
                 raise
             delay = TRANSPORT_BACKOFF[attempt]
-            what = "게이트웨이가 5xx 를 돌려줘" if isinstance(exc, APIError) else "연결이 끊겨"
+            if isinstance(exc, APIError):
+                what = "게이트웨이가 5xx 를 돌려줘"
+            elif isinstance(exc, BrokenBodyError):
+                what = "응답 본문이 온전하지 않아"
+            else:
+                what = "연결이 끊겨"
             print(
                 f"[재시도] {what} {delay}초 뒤 같은 페이지를 다시 받습니다 "
-                f"({attempt + 1}/{TRANSPORT_RETRIES}) — {type(exc).__name__}: {str(exc)[:200]}",
+                f"({attempt + 1}/{TRANSPORT_RETRIES}) — {type(exc).__name__}: {str(exc)[:400]}",
                 flush=True,
             )
             time.sleep(delay)
@@ -262,8 +270,57 @@ def _replace_full(db, table: str, rows: list[dict], on_conflict: str, stamp_col:
     print(f"[갈아 끼우기] {table} {len(rows):,}행 전부 다시 씀 ({time.time() - t0:.0f}초)", flush=True)
 
 
+class BrokenBodyError(httpx.TransportError):
+    """조회가 2xx 로 끝났는데 본문이 비었거나 JSON 으로 안 읽힌다. 전송 예외로 쳐서 execute_with_retry 가 다시 던진다."""
+
+
+def check_read_body(response: httpx.Response) -> None:
+    """조회 응답의 본문이 온전한지 본다. 아니면 BrokenBodyError — get_client 가 모든 응답에 건다.
+
+    2026-12-17 저녁 국장 · 미장 종목 일별 집계가 같은 실행에서 잇달아 죽었다(#862 · #863). 큰 표를 나눠 읽다가
+    `page[-1][key]` 에서 `TypeError: string indices must be integers, not 'str'` 가 났다. 페이지가 행 목록이 아니라
+    **글자**였다. postgrest 는 2xx 본문을 JSON 으로 못 읽으면 예외를 내지 않고 본문 글자를 그대로 data 에 담는다.
+
+    죽은 것은 그나마 나은 쪽이다. 같은 자리에서 **오류 없이 행이 빠질 수도 있다**(로컬 재현).
+      - 본문이 비면 postgrest 가 data 를 [] 로 준다. 페이지를 이어 읽는 쪽은 '표가 여기서 끝났다'로 읽는다.
+      - gzip 이 앞부분에서 끊기면 풀린 글자가 하나도 없어 위와 같다. httpx 는 덜 온 gzip 을 오류로 치지 않는다.
+      - 글자 수가 1,000 보다 적으면 '마지막 페이지'로 치고, 글자 하나하나가 행처럼 섞인다.
+    PostgREST 는 맞는 행이 없어도 `[]` 두 글자를 보낸다. 그래서 빈 본문은 언제나 깨진 응답이다.
+
+    ⚠️ **GET 만 본다.** 쓰기(return=minimal)와 HEAD(건수만 셀 때)는 본문이 비는 것이 정상이다.
+    ⚠️ postgrest 가 준 data 로는 '맞는 행이 없음'과 '본문이 빔'이 똑같이 [] 라 못 가른다. 그래서 응답 원문을 본다.
+    """
+    if response.request.method != "GET" or not response.is_success:
+        return
+    try:
+        body = response.read()
+    except httpx.DecodingError as exc:  # 압축이 깨졌다. TransportError 가 아니라서 그대로 두면 다시 안 던진다.
+        raise BrokenBodyError(f"{_response_summary(response)} · 압축을 못 풂({exc})", request=response.request) from exc
+    try:
+        json.loads(body)
+    except ValueError as exc:  # JSONDecodeError · UnicodeDecodeError
+        raise BrokenBodyError(
+            f"{_response_summary(response)} · 본문 {len(body):,}바이트 · 앞 {body[:60]!r} · 뒤 {body[-60:]!r}",
+            request=response.request,
+        ) from exc
+
+
+def _response_summary(response: httpx.Response) -> str:
+    """깨진 응답을 로그에서 알아볼 만큼만. 주소에서는 표 이름만 쓴다."""
+    h = response.headers
+    return (
+        f"{response.request.url.path.rsplit('/', 1)[-1]} {response.status_code} {h.get('content-type')} · "
+        f"압축 {h.get('content-encoding')} · 범위 {h.get('content-range')} · cf-ray {h.get('cf-ray')}"
+    )
+
+
 def get_client() -> Client:
-    return create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
+    client = create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
+    # 표 조회가 쓰는 httpx 클라이언트에 건다. execute_with_retry 를 거치지 않는 조회도 깨진 본문을 조용히 넘기지 않는다.
+    session = client.postgrest.session
+    hooks = session.event_hooks
+    session.event_hooks = {**hooks, "response": [*hooks["response"], check_read_body]}
+    return client
 
 
 def has_column(db, table: str, column: str) -> bool:
