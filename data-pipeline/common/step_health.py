@@ -50,6 +50,19 @@ fetch_etf_dividends.py 도 부르지만 스스로 참지는 않는다 — 국내
 표시는 러너의 임시 폴더($RUNNER_TEMP)에 파일로 남는다 — 스텝이 다르면 프로세스가 달라서다. 러너 밖에서는 아무것도
 안 한다.
 
+## 유예 없이 알리는 스텝(urgent)
+
+한 번 실패가 곧 화면의 낡음인 스텝은 이틀을 기다리지 않는다. 부르는 쪽이 `--urgent 이름[=까닭]` 으로 준다.
+지표 묶음(update · 2026-12-18)의 점수 계산(calculate_score.py)과 자료 정체 감시(check_freshness.py)가 그렇다 —
+점수가 안 써지면 홈이 그날 통째로 낡고, 자료 정체 감시는 그 자체가 '지표가 실제로 낡았다'는 신호다. 베스트셀러는
+빈 날을 따로 세어(사흘 연속) 그 문턱을 넘긴 날 까닭을 붙여 준다.
+
+## 예정된 건너뜀(skipped)
+
+지표 묶음에는 저녁에만 도는 스텝이 있다(디시 · 뉴스 감성 · 개장 전 지금 값). 아침의 skipped 는 실패가 아니라서
+부르는 쪽이 판정에 넘기지 않는다 — 여기 오는 skipped 는 예전처럼 실패로 센다(앞 스텝이 죽어 건너뛴 것).
+그런 스텝은 성공이 하루 한 번이라 알림이 두 번째 연속 실패쯤(사흘째 저녁)에 열린다.
+
 ## 판정을 못 하면
 
 표가 없거나(마이그레이션 전) DB 를 못 읽으면 판정하지 않는다. 부르는 쪽(워크플로 Summarize 스텝)은 그때 **예전처럼
@@ -71,6 +84,8 @@ TABLE = "pipeline_step_health"
 STALE_AFTER_DAYS = 2
 # mark_overdue 가 스텝 이름을 한 줄씩 붙이는 파일($RUNNER_TEMP 아래).
 OVERDUE_FILE = "step-health-overdue"
+# 까닭 없이 준 urgent 스텝에 붙는 말.
+URGENT_NOTE = "유예 없이 알리는 스텝"
 
 
 @dataclass(frozen=True)
@@ -120,19 +135,24 @@ def judge(
     last_ok: dict[str, datetime],
     now: datetime,
     overdue: frozenset[str] | set[str] = frozenset(),
+    urgent: dict[str, str] | None = None,
 ) -> list[Verdict]:
     """성공이 아닌 스텝마다 알릴지를 정한다. outcomes 의 순서를 지킨다.
 
     outcomes 는 스텝 이름 → 깃헙의 스텝 결과(success · failure · skipped · cancelled · 빈 값). success 가 아니면 전부
     실패로 센다(예전 요약 스텝과 같다 — 앞 스텝이 죽어 건너뛴 스텝도 못 받은 것이다).
+    urgent 는 유예 없이 알리는 스텝 → 이슈에 적을 까닭(모듈 주석).
     """
     today = now.astimezone(KST).date()
+    urgent = urgent or {}
     out: list[Verdict] = []
     for step, outcome in outcomes.items():
         if outcome == "success":
             continue
         last = last_ok.get(step)
-        if step in overdue:
+        if step in urgent:
+            out.append(Verdict(step, True, urgent[step] or URGENT_NOTE))
+        elif step in overdue:
             out.append(Verdict(step, True, "스크립트 잣대로 이미 낡음"))
         elif last is None:
             out.append(Verdict(step, True, "성공 기록 없음"))

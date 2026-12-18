@@ -12,7 +12,7 @@ import fetch_kr_dividends
 import fetch_seohak_etf
 import step_health as cli
 from common import kind, step_health
-from common.step_health import Verdict, judge, mark_overdue, read_overdue
+from common.step_health import URGENT_NOTE, Verdict, judge, mark_overdue, read_overdue
 from common.timeutil import KST
 
 GROUP = "dividend"
@@ -124,6 +124,75 @@ def test_an_outage_that_lasts_opens_on_the_third_day():
         ("12-15 08", "fetch_seohak_etf.py"),
         ("12-15 18", "fetch_seohak_etf.py"),
     ]
+
+
+# ── 유예 없이 알리는 스텝 · 지표 묶음 ────────────────────────────────────────────────────────
+
+
+def test_urgent_alerts_even_when_it_succeeded_this_morning():
+    # 점수 계산 · 자료 정체 감시는 한 번 실패가 곧 화면의 낡음이다(모듈 주석).
+    last = {"calculate_score.py": kst(2026, 12, 18, 8, 20), "fetch_vkospi.py": kst(2026, 12, 18, 8, 20)}
+    outcomes = {"fetch_vkospi.py": "failure", "calculate_score.py": "failure", "check_freshness.py": "success"}
+    got = judge(outcomes, last, kst(2026, 12, 18, 18, 30), urgent={"calculate_score.py": "", "check_freshness.py": ""})
+    assert [(v.step, v.alert, v.note) for v in got] == [
+        ("fetch_vkospi.py", False, "마지막 성공 12-18 08:20 KST · 0일 전"),
+        ("calculate_score.py", True, URGENT_NOTE),
+    ]
+
+
+def test_urgent_carries_the_reason_it_was_given():
+    got = judge({"fetch_bestseller_ratio.py": "failure"}, {"fetch_bestseller_ratio.py": kst(2026, 12, 18, 8, 0)}, kst(2026, 12, 18, 18, 0), urgent={"fetch_bestseller_ratio.py": "빈 날 3일 연속"})
+    assert [(v.alert, v.note) for v in got] == [(True, "빈 날 3일 연속")]
+
+
+# KRX Open API 가 아침 08:00 KST 부터 한두 시간 답하지 않은 날(#843 · #867). 실패한 스텝은 전날 저녁 실행에서 성공했다.
+KRX_MORNINGS = [
+    (kst(2026, 12, 3, 10, 0), ["fetch_vkospi.py", "fetch_put_call_ratio.py"]),
+    (kst(2026, 12, 11, 9, 0), ["fetch_buffett_index.py", "fetch_kospi_volume.py", "fetch_vkospi.py", "fetch_put_call_ratio.py", "fetch_leverage_etf_volume.py", "fetch_kr_overnight.py (아침)"]),
+    (kst(2026, 12, 18, 9, 23), ["fetch_kospi_volume.py"]),
+]
+
+
+@pytest.mark.parametrize("when, failed", KRX_MORNINGS, ids=["12-03", "12-11", "12-18"])
+def test_a_krx_morning_outage_would_not_have_opened_the_issue(when, failed):
+    evening = (when - timedelta(days=1)).replace(hour=19, minute=30)
+    # 아침에만 도는 스텝은 전날 아침이 마지막 성공이다.
+    last = {s: (evening.replace(hour=8, minute=20) if "(아침)" in s else evening) for s in failed}
+    assert [v.step for v in judge({s: "failure" for s in failed}, last, when, urgent={"calculate_score.py": ""}) if v.alert] == []
+
+
+def test_an_evening_only_step_opens_after_two_days_without_a_success():
+    # 저녁에만 도는 스텝은 아침의 skipped 가 판정에 안 온다. 마지막 성공 12-14 저녁 → 12-15 · 12-16 저녁은 보류, 12-17 저녁에 열린다.
+    last = {"fetch_dcinside_stock.py": kst(2026, 12, 14, 18, 40)}
+    held = [judge({"fetch_dcinside_stock.py": "failure"}, last, kst(2026, 12, d, 18, 40))[0].alert for d in (15, 16, 17)]
+    assert held == [False, False, True]
+
+
+def test_cli_urgent_alerts_without_grace(monkeypatch, tmp_path):
+    db = FakeDb([row(s, kst(2026, 12, 12, 8, 31)) for s in ("calculate_score.py", "fetch_vkospi.py", "fetch_bestseller_ratio.py")])
+    pairs = ["--urgent", "calculate_score.py", "--urgent", "check_freshness.py", "--urgent", "fetch_bestseller_ratio.py=빈 날 3일 연속"]
+    pairs += ["fetch_vkospi.py=failure", "calculate_score.py=failure", "check_freshness.py=success", "fetch_bestseller_ratio.py=failure"]
+    code, text = run(monkeypatch, tmp_path, db, pairs)
+    assert code == 0
+    assert text == f"1\ncalculate_score.py({URGENT_NOTE}), fetch_bestseller_ratio.py(빈 날 3일 연속)\n"
+    assert [r["step"] for r in db.written[0][2]] == ["check_freshness.py"]
+
+
+def test_cli_urgent_step_that_succeeded_is_not_alerted(monkeypatch, tmp_path):
+    code, text = run(monkeypatch, tmp_path, FakeDb(), ["--urgent", "calculate_score.py", "calculate_score.py=success"])
+    assert (code, text) == (0, "0\n\n")
+
+
+def test_cli_takes_a_step_name_with_a_space(monkeypatch, tmp_path):
+    # 요약표의 '(아침)' 줄 — 이름에 빈칸과 괄호가 있다.
+    db = FakeDb([row("fetch_kr_overnight.py (아침)", kst(2026, 12, 12, 8, 31))])
+    code, text = run(monkeypatch, tmp_path, db, ["fetch_kr_overnight.py (아침)=failure", "x.py=success"])
+    assert (code, text) == (0, "0\n\n")
+
+
+def test_cli_rejects_an_empty_urgent_name(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit):
+        run(monkeypatch, tmp_path, FakeDb(), ["--urgent", "=까닭", "a.py=success"])
 
 
 # ── '이미 낡음' 표시 ─────────────────────────────────────────────────────────────────────────

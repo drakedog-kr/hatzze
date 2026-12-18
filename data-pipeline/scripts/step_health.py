@@ -5,6 +5,13 @@
 
 워크플로(daily-update.yml)의 Summarize 스텝이 부른다. 왜 이렇게 가르는지는 common/step_health.py 머리말.
 
+`--urgent 이름[=까닭]` 은 유예 없이 알리는 스텝이다(여러 번 줄 수 있다). 그 스텝이 실패하면 마지막 성공과 상관없이
+이슈에 싣고, 까닭을 괄호에 적는다.
+
+    python data-pipeline/scripts/step_health.py --group update --label "데일리 파이프라인" --out /tmp/verdict.txt \
+        --urgent calculate_score.py --urgent "fetch_bestseller_ratio.py=빈 날 3일 연속" \
+        fetch_vkospi.py=failure calculate_score.py=success
+
 ## 결과
 
 `--out` 파일에 두 줄을 쓴다 — 첫 줄은 이슈를 열지(1 · 0), 둘째 줄은 이슈에 실을 스텝 목록(없으면 빈 줄).
@@ -46,6 +53,17 @@ def parse_pairs(pairs: list[str]) -> dict[str, str]:
     return out
 
 
+def parse_urgent(items: list[str] | None) -> dict[str, str]:
+    """`이름` 또는 `이름=까닭` 들 → 이름 → 까닭(없으면 빈 문자열)."""
+    out: dict[str, str] = {}
+    for item in items or []:
+        name, _, note = item.partition("=")
+        if not name:
+            raise SystemExit(f"[알림 문턱] --urgent '{item}' — 이름이 비었습니다")
+        out[name] = note
+    return out
+
+
 def verdict_lines(verdicts: list[Verdict]) -> str:
     alerts = [v for v in verdicts if v.alert]
     return f"{1 if alerts else 0}\n{', '.join(f'{v.step}({v.note})' for v in alerts)}\n"
@@ -75,9 +93,11 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     ap.add_argument("--group", required=True, help="알림 묶음 키(표의 group_key)")
     ap.add_argument("--label", required=True, help="경고 제목에 쓸 묶음 이름")
     ap.add_argument("--out", required=True, help="판정을 쓸 파일")
+    ap.add_argument("--urgent", action="append", metavar="이름[=까닭]", help="유예 없이 알리는 스텝(여러 번)")
     ap.add_argument("pairs", nargs="+", help="스텝이름=결과")
     args = ap.parse_args(argv)
     outcomes = parse_pairs(args.pairs)
+    urgent = parse_urgent(args.urgent)
     now = now or datetime.now(timezone.utc)
 
     try:
@@ -89,7 +109,7 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
             print("[알림 문턱] 표 pipeline_step_health 가 없습니다 — supabase/migration_108_pipeline_step_health.sql 을 돌려야 문턱이 섭니다")
         return 2
 
-    verdicts = judge(outcomes, last_ok, now, read_overdue())
+    verdicts = judge(outcomes, last_ok, now, read_overdue(), urgent)
     report(args.label, verdicts)
 
     ok = [s for s, o in outcomes.items() if o == "success"]
