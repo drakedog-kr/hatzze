@@ -47,6 +47,8 @@ ACE 104 · PLUS 76 · SOL 70 · KIWOOM 63 · HANARO 34 …).
 ⚠️ 예전엔 '건너뜁니다' 한 줄만 찍고 성공으로 끝냈다. 2026-12-15 저녁부터 세이브로가 러너에 자료를 안 줬는데 다섯 번이 모두
    성공으로 적혔다. 12-16 · 12-17 에 지급된 102건이 지난 1년 합에 안 들어가 98종목의 1년 분배금이 낡았고, 처음 지급한
    아홉 종목이 표에 없었다. 이틀 뒤 다른 이슈를 보다가 알았다.
+⚠️ 그 다섯 번은 세이브로가 12-15 부터 해외 IP 를 막은 것이었다(안내 화면을 200 으로 준다). 러너는 12-18 부터 서울 경유로
+   묻는다(common/seibro.py 머리말). 경유가 안 되는 날은 로그의 SEIBro 줄에 어느 길에서 무엇을 받았는지 적힌다.
 이틀인 까닭: 2026-09-16 ~ 12-17 에 결과가 남은 164번 중 못 받은 것은 아홉 번이다. 네 번은 다음 실행이나 그다음 실행에서
 받았고(받은 날 사이가 가장 벌어진 것이 이틀), 나머지 다섯이 위 건이다. 기준일에서 지급일까지는 중앙 4일 · 길어야 7일이라,
 기준일이 몰리는 15일 · 말일이 그 사이에 끼면 지급일이 지나도록 달력에 안 뜨는 건이 생긴다.
@@ -77,7 +79,7 @@ from common.carry_quote import carry_close, fx_or_last, load_last_quotes  # noqa
 from common.config import FINNHUB_API_KEY  # noqa: E402
 from common.fx import usdkrw  # noqa: E402
 from common.krx_client import krx_get  # noqa: E402
-from common.seibro import describe, is_service_reply, snippet  # noqa: E402
+from common.seibro import ask as seibro_ask, describe, is_service_reply, snippet  # noqa: E402
 from common.step_health import STALE_AFTER_DAYS, mark_overdue  # noqa: E402
 from common.stockanalysis import PageChanged, dividend_page, trailing  # noqa: E402
 from common.supabase_client import execute_with_retry, get_client, load_all  # noqa: E402
@@ -92,13 +94,7 @@ TIGER_SRC = "https://investments.miraeasset.com/tigeretf/ko/distribution/overall
 TIGER_UA = {"User-Agent": "hatzze/1.0 (+https://hatzze.fun; contact: support@hatzze.fun)", "Referer": TIGER_SRC, "X-Requested-With": "XMLHttpRequest"}
 TIGER_PAGE = 20
 TIGER_PAUSE_SEC = 0.7
-SEIBRO_URL = "https://seibro.or.kr/websquare/engine/proworks/callServletService.jsp"
 SEIBRO_SRC = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/etf/BIP_CNTS06030V.xml&menuNo=179"
-SEIBRO_HEADERS = {
-    "User-Agent": "hatzze/1.0 (+https://hatzze.fun; contact: support@hatzze.fun)",
-    "Referer": SEIBRO_SRC,
-    "Content-Type": "application/xml; charset=UTF-8",
-}
 SEIBRO_TASK = "ksd.safe.bip.cnts.etf.process.EtfExerInfoPTask"
 # 한 번에 주는 상한(END_PAGE 를 올려도 30). 쪽 사이 간격은 stockanalysis 와 같다.
 SEIBRO_PAGE = 30
@@ -173,7 +169,10 @@ def quote(ticker: str, key: str) -> tuple[float, str] | None:
 
 
 def seibro_call(action: str, start: int, frm: date, to: date) -> str | None:
-    """분배금지급현황 서비스 한 번. 못 받으면 None 이고 이유를 로그에 적는다. 날짜는 기준일 범위(양끝 포함)."""
+    """분배금지급현황 서비스 한 번. 못 받으면 None 이고 이유를 로그에 적는다. 날짜는 기준일 범위(양끝 포함).
+
+    어느 길로 묻는지(러너는 서울 경유)는 common/seibro.py `ask` 가 정한다.
+    """
     body = (
         f'<reqParam action="{action}" task="{SEIBRO_TASK}">'
         f'<START_PAGE value="{start}"/><END_PAGE value="{start + SEIBRO_PAGE - 1}"/>'
@@ -183,18 +182,17 @@ def seibro_call(action: str, start: int, frm: date, to: date) -> str | None:
     )
     for attempt in (1, 2, 3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(SEIBRO_URL, data=body.encode("utf-8"), headers=SEIBRO_HEADERS), timeout=40) as r:
-                raw = r.read()
-                text = raw.decode("utf-8", "ignore")
-                if is_service_reply(text):
-                    return text
-                print(f"  ⚠️ SEIBro {frm:%Y-%m} 서비스 답이 아닌 것을 받았습니다 — {describe(r, raw)}")
-                return None
+            reply = seibro_ask(body, SEIBRO_SRC)
         except (OSError, http.client.HTTPException) as exc:
             if attempt == 3:
                 print(f"  ⚠️ SEIBro {frm:%Y-%m} 세 번 다 끊겼습니다 — {type(exc).__name__}: {str(exc)[:120]}")
                 return None
             time.sleep(3)
+            continue
+        if is_service_reply(reply.text):
+            return reply.text
+        print(f"  ⚠️ SEIBro {frm:%Y-%m} 서비스 답이 아닌 것을 받았습니다 — {describe(reply)}")
+        return None
     return None
 
 

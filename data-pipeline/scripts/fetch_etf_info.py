@@ -35,6 +35,7 @@ KODEX 200 은 종목 루프 **앞에서** 먼저 받아 본다. 못 받으면 �
   - 서비스 답이 아닌 것(차단 안내 · 점검 화면). 상태 코드와 앞부분을 적는다(common/seibro.py)
   - 서비스 답인데 KODEX 200 의 칸이 없음. 서울에서도 이러면 칸 이름이 바뀐 것이다
 2026-12-15 저녁부터 러너가 다섯 번 내리 못 받았는데 '화면 구조가 바뀌었다'고만 적었다. 서울에서 같은 요청은 정상이었다.
+세이브로가 그날부터 해외 IP 를 막은 것이었다 — 러너는 서울 경유로 묻는다(common/seibro.py 머리말 · 2026-12-18).
 2026-10-14 아침(08:21~08:40 KST) 세이브로가 러너에 답하지 않았다. 그때는 KODEX 200 을 실패가 난 **뒤에** 받아 봤어서
 여섯 종목 × 2분(40초 × 세 번)을 기다린 끝에 '화면 구조가 바뀌었다'는 틀린 말로 죽었다(이슈 #729). 스텝 시간 상한이 15분이라,
 묵은 행을 400개씩 다시 받는 날 끊기면 루프가 상한에 걸려 잘린다 — 그래서 앞에서 본다.
@@ -60,23 +61,16 @@ import html
 import re
 import sys
 import time
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from common.seibro import describe, is_service_reply, snippet  # noqa: E402
+from common.seibro import ask as seibro_ask, describe, is_service_reply, snippet  # noqa: E402
 from common.supabase_client import execute_with_retry, get_client  # noqa: E402
 
 TABLE = "etf_info"
-URL = "https://seibro.or.kr/websquare/engine/proworks/callServletService.jsp"
 SRC = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/etf/BIP_CNTS06032V.xml&menuNo=180"
-HEADERS = {
-    "User-Agent": "hatzze/1.0 (+https://hatzze.fun; contact: support@hatzze.fun)",
-    "Referer": SRC,
-    "Content-Type": "application/xml; charset=UTF-8",
-}
 TASK = "ksd.safe.bip.cnts.etf.process.EtfCompstInfoPTask"
 ACTION = "compstInfoSecnDetailList"
 PAUSE_SEC = 0.3
@@ -132,25 +126,23 @@ def to_row(code: str, info: dict[str, str]) -> dict | None:
 
 
 def fetch_reply(isin: str) -> str | None:
-    """ETF종합정보 서비스 한 번. 끊기거나 서비스 답이 아니면 None 이고 이유를 로그에 적는다."""
+    """ETF종합정보 서비스 한 번. 끊기거나 서비스 답이 아니면 None 이고 이유를 로그에 적는다. 어느 길로 묻는지는 common/seibro.py `ask`."""
     body = (
         f'<reqParam action="{ACTION}" task="{TASK}"><isin value="{isin}"/>'
         '<MENU_NO value="180"/><W2XPATH value="/IPORTAL/user/etf/BIP_CNTS06032V.xml"/></reqParam>'
     )
     for attempt in range(3):
         try:
-            req = urllib.request.Request(URL, data=body.encode("utf-8"), headers=HEADERS)
-            with urllib.request.urlopen(req, timeout=40) as r:
-                raw = r.read()
-                text = raw.decode("utf-8", "ignore")
-                if is_service_reply(text):
-                    return text
-                print(f"[경고] {isin} 세이브로가 서비스 답이 아닌 것을 보냈습니다 — {describe(r, raw)}")
-                return None
+            reply = seibro_ask(body, SRC)
         except Exception as exc:  # noqa: BLE001 — 끊김 · 타임아웃은 두 번 더 걸어 본다
             if attempt == 2:
                 print(f"[경고] {isin} 세이브로 실패: {exc}")
             time.sleep(1 + attempt)
+            continue
+        if is_service_reply(reply.text):
+            return reply.text
+        print(f"[경고] {isin} 세이브로가 서비스 답이 아닌 것을 보냈습니다 — {describe(reply)}")
+        return None
     return None
 
 
