@@ -2287,6 +2287,12 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 30
+        # ⭐ 세이브로는 서울 경유로 묻는다(2026-12-18 · app/api/seibro · data-pipeline/common/seibro.py). 12-15 부터 해외 IP 를 막아
+        #    러너에서 직접 물으면 안내 화면만 온다(#866). 세이브로를 부르는 스텝은 둘이다(분배금 · ETF 기본 정보) — 새로 생기면
+        #    이 둘을 같이 넣는다(tests/seibro-relay.test.ts 가 본다).
+        env:
+          SEIBRO_PROXY_URL: https://hatzze.fun/api/seibro
+          SEIBRO_PROXY_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: python data-pipeline/scripts/fetch_etf_dividends.py
 
       # 국내 상장 미국 ETF 의 설정·환매(좌수 변화 × NAV) → seohak_etf_daily. 배당 화면 '국내 ETF' 줄이
@@ -2427,6 +2433,10 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 15
+        # 세이브로 서울 경유 — 'Fetch ETF 분배금' 스텝 주석.
+        env:
+          SEIBRO_PROXY_URL: https://hatzze.fun/api/seibro
+          SEIBRO_PROXY_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: python data-pipeline/scripts/fetch_etf_info.py
 
       - name: Fetch ETF 달 말일 스냅숏 (ETF)

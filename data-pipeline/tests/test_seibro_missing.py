@@ -10,6 +10,7 @@ import pytest
 
 import fetch_etf_dividends as etf
 import fetch_etf_info as info
+from common import seibro
 from common.step_health import judge, read_overdue
 
 TODAY = date(2026, 12, 17)
@@ -51,8 +52,10 @@ def _answers(monkeypatch, *replies):
             raise r
         return r
 
+    # 직접 묻는 길만 본다. 서울 경유는 test_seibro_relay.py.
+    monkeypatch.delenv("SEIBRO_PROXY_URL", raising=False)
+    monkeypatch.setattr(seibro.urllib.request, "urlopen", urlopen)
     for mod in (etf, info):
-        monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
         monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
     return calls
 
@@ -70,7 +73,7 @@ def test_month_says_what_came_instead_of_data(monkeypatch, capsys):
     calls = _answers(monkeypatch, _Reply(BLOCK_PAGE, "text/html"))
     assert etf.seibro_month(2026, 12) is None
     out = capsys.readouterr().out
-    assert "서비스 답이 아닌 것" in out and "HTTP 200 · text/html · " in out and "<title>Access Denied</title>" in out
+    assert "서비스 답이 아닌 것" in out and "HTTP 200 · text/html · " in out and "앞부분 'Access Denied x" in out  # 화면은 보이는 글만
     assert max(len(line) for line in out.splitlines()) < 400  # 긴 답이 로그를 덮지 않는다
     assert len(calls) == 1  # 막힌 곳에 되풀이해 걸지 않는다
 
