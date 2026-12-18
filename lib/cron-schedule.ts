@@ -180,7 +180,7 @@ export const CRON_TO_JOB: Record<string, Job> = {
   // ── KRX 아침 자료 다시 받기. 매일 08:45 KST. ──
   //
   // KRX 가 08:00 공표 때 답하지 않은 날(2026-12 에 세 번) 아침 실행이 못 받은 자료를, KRX 가 돌아온 오전에 다시 받는다
-  // (.github/workflows/krx-refetch.yml). **평소엔 던져도 일이 없다** — 워크플로가 밀린 것이 없음을 재고 1분 안에 끝난다.
+  // (.github/workflows/krx-refetch.yml). **평소엔 던져도 일이 없다** — 워크플로가 밀린 것이 없음을 재고 끝난다(설치 40초쯤 + 재기).
   // 그 판단을 여기서 하지 않는 까닭: 무엇이 밀렸나는 DB 의 자료일을 KRX 휴장일 달력으로 재야 알고, 그 셈은 파이프라인
   // (data-pipeline/common/krx_refetch.py)에 하나만 둔다.
   //
