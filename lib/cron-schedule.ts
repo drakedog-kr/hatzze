@@ -10,7 +10,7 @@
  * 일하는 곳은 그대로 깃헙 러너다(Vercel 함수는 90분짜리 파이썬 파이프라인을 못 담는다).
  *
  * ⭐ **이게 유일한 시계다.** 처음엔 깃헙 예약을 백업 두 줄(`30 22`·`30 9`)로 남겨 뒀는데
- *    위와 같은 이유로 그것도 껐다. 지금 세 워크플로가 도는 유일한 길은
+ *    위와 같은 이유로 그것도 껐다. 지금 예약된 워크플로들이 도는 유일한 길은
  *    `workflow_dispatch` 이고, 그걸 던지는 건 여기뿐이다.
  *
  * ⚠️ **던지는 조건은 '아예 안 돌았을 때' 하나뿐이다.** 발화 뒤에 생긴 실행이 있으면
@@ -25,7 +25,7 @@ export type SlotKey = "morning" | "evening";
 export type Job = {
   key: string;
   label: string;
-  /** 던질 워크플로 파일. 세 워크플로가 이 라우트 하나를 같이 쓴다. */
+  /** 던질 워크플로 파일. 워크플로 넷이 이 라우트 하나를 같이 쓴다. */
   workflow: string;
   /** '이 몫이 이미 처리됐나'를 세는 경계(UTC, HH:MM). 발사 시각이 아니라 슬롯의 시작선이다.
    *
@@ -38,6 +38,8 @@ export type Job = {
   inputs: (now: Date) => Record<string, string>;
   /** 본 발화가 못 던진 몫을 다시 보는 **만회** 크론인가(아래 CATCH_UP_MIN). 알림 문구만 가른다. */
   catchUp?: boolean;
+  /** 못 던졌을 때 운영자 알림 끝에 붙일 말. 없으면 '손으로 돌려야 한다'고 적는다 — 못 던져도 손댈 일이 없는 잡만 쓴다. */
+  ifMissed?: string;
 };
 
 /**
@@ -100,6 +102,16 @@ export const CATCH_UP_MIN = 20;
 const DAILY = "daily-update.yml";
 const BROADCAST = "telegram-broadcast.yml";
 const SCAN = "us-dict-scan.yml";
+const KRX_REFETCH = "krx-refetch.yml";
+
+/**
+ * KRX 아침 자료 다시 받기가 기다리는 끝(KST HH:MM). 워크플로가 이 시각까지 데일리 파이프라인과 KRX 를 기다린다.
+ *
+ * 2026-12 의 아침 장애 셋은 08:56 · 09:18 · 09:56 에 풀렸다. 11:30 이면 그 둘째로 긴 것의 두 배쯤이고, 넘기면 저녁
+ * 실행(17:10)이 받는다. 워크플로의 timeout-minutes(240)가 발사(08:45)부터 이 시각까지와 받는 시간을 덮어야 한다 —
+ * tests/krx-refetch.test.ts 가 본다.
+ */
+export const KRX_REFETCH_UNTIL = "11:30";
 
 /** 채널 발송 잡. 세 크론(수 12:30 · 토 10:30 · 일 21:00 KST)이 이 하나를 같이 쓴다. */
 const BROADCAST_JOB: Job = {
@@ -163,6 +175,27 @@ export const CRON_TO_JOB: Record<string, Job> = {
     workflow: SCAN,
     fireUtc: "15:00", // KST 자정(위 발송과 같은 이유)
     inputs: () => ({}),
+  },
+
+  // ── KRX 아침 자료 다시 받기. 매일 08:45 KST. ──
+  //
+  // KRX 가 08:00 공표 때 답하지 않은 날(2026-12 에 세 번) 아침 실행이 못 받은 자료를, KRX 가 돌아온 오전에 다시 받는다
+  // (.github/workflows/krx-refetch.yml). **평소엔 던져도 일이 없다** — 워크플로가 밀린 것이 없음을 재고 끝난다(설치 40초쯤 + 재기).
+  // 그 판단을 여기서 하지 않는 까닭: 무엇이 밀렸나는 DB 의 자료일을 KRX 휴장일 달력으로 재야 알고, 그 셈은 파이프라인
+  // (data-pipeline/common/krx_refetch.py)에 하나만 둔다.
+  //
+  // 08:45 인 까닭: 아침 실행은 대개 08:08~08:36 에 끝난다(2026-11~12 실측). 더 늦게 끝나는 날은 워크플로가 끝나기를
+  // 기다렸다 잰다 — 그러니 발사를 늦출 이유가 없고, 당기면 평소에도 기다리는 시간만 는다.
+  // 경계는 KRX 공표 시각(08:00 KST = 23:00Z)이다. 그 뒤에 손으로 돌린 실행이 있으면 안 던진다. 주말에도 던진다 — 금요일치는
+  // 토요일 아침에 들어오고, 일 · 월요일은 잴 것이 이미 있어 그대로 끝난다.
+  // 만회 크론은 없다. 못 던져도 저녁 실행이 같은 자료를 받는다(ifMissed).
+  "45 23 * * *": {
+    key: "krx-refetch",
+    label: "KRX 아침 자료 다시 받기",
+    workflow: KRX_REFETCH,
+    fireUtc: "23:00",
+    inputs: () => ({ until: KRX_REFETCH_UNTIL }),
+    ifMissed: "그대로 두어도 저녁 실행이 같은 자료를 받습니다.",
   },
 };
 
