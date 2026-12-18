@@ -44,11 +44,40 @@ fetch_kr_overnight 는 여섯 번, fetch_leverage_inverse 는 밀린 날 수만�
 10~15분을 넘긴다. 2026-12-11 에는 404 가 1분 18초 넘게 이어졌다(위 일곱 번 · 그 뒤 08:56 까지도 KRX 스텝 둘이 값을
 못 받았다) — 이런 날은 한 스크립트가 50초를 한 번만 쓰고 예전처럼 끝난다. 재시도가 구하는 것은 12-03 처럼 몇 초
 만에 풀리는 404 다.
+
+## 답이 없는 날은 빨리 접는다(2026-12-18)
+
+KRX Open API 는 12월에만 세 번 아침 08:00 KST 부터 한두 시간 답하지 않았다(12-03 08:04~09:56 · 12-11 ~08:56 ·
+12-18 08:00~09:18 — 내내 읽기 타임아웃). 그런 날 위의 여섯 번 재시도는 날짜 하나에 3분 50초를 쓴다(30초 × 6 + 백오프
+50초). 날짜를 여러 개 도는 스크립트는 그만큼을 날짜 수만큼 쓴다 — 12-18 아침 fetch_turnover_concentration.py 는 날짜
+17개에 타임아웃 106번, **73분**을 쓰고 하나도 못 받았다. 그 뒤 스텝이 전부 밀려 아침 화면 비우기와 개장 전 발송이
+09:24 KST 에 나갔다(평소 08:10~08:35).
+
+그래서 여섯 번을 다 써도 답이 없었으면 '답 없음'을 적어 두고, 그 뒤의 호출은 길게 기다리지 않는다.
+
+    답 없음을 적은 뒤의 호출   짧게 떠본다 — KRX_PROBE_TIMEOUT_SEC 초로 KRX_PROBE_TRIES 번
+        받았다               → 적은 것을 지우고 평소대로(그 응답을 돌려준다 · 404 면 위의 404 재시도로)
+        못 받았다            → None. 그 프로세스는 KRX_PROBE_GAP_SEC 초 동안 묻지도 않고 None
+    KRX_DOWN_TTL_SEC 가 지나도록 다시 못 받은 적이 없으면 적은 것을 잊는다(평소대로 여섯 번)
+
+적는 곳은 러너의 임시 폴더($RUNNER_TEMP/krx-down)다 — 스텝이 다르면 프로세스가 달라서, 파일이 아니면 스크립트마다
+3분 50초를 다시 쓴다. 잡이 다르면 러너도 폴더도 달라 서로 안 본다. 러너 밖(로컬)에서는 그 프로세스 안에서만 기억한다.
+스크립트마다 첫 호출은 방금 다른 스크립트가 못 받았어도 **반드시 한 번은 떠본다** — 그 사이 돌아왔을 수 있다.
+
+12-18 아침에 이랬다면: 처음 걸린 스크립트가 3분 50초를 쓰고, 나머지 KRX 스텝은 저마다 32초(15초 × 2 + 2초)에 끝난다
+(tests/test_krx_outage.py 가 그 아침을 시계까지 흉내 내 다시 돌린다).
+
+⚠️ 맞바꾼 것: 예전엔 오래 기다리다 보니 KRX 가 돌아온 뒤에 도는 스텝은 그 아침에 값을 받았다(12-18 은 VKOSPI ·
+   레버리지 둘 등). 이제는 KRX 가 돌아오기 전에 스텝이 다 지나가, 그 아침의 KRX 값이 저녁 실행으로 넘어간다. 대신 아침
+   화면과 발송이 제때 나간다. 스텝이 도는 사이에 돌아오면 그 뒤 스텝은 떠보기에서 답을 받고 평소대로 받는다.
+⚠️ None 은 예전과 뜻이 같다 — '이 날짜는 못 받았다'. 호출자는 그대로다.
 """
 
 from __future__ import annotations
 
+import os
 import time
+from pathlib import Path
 
 import requests
 
@@ -64,6 +93,85 @@ KRX_RETRY_MAX_DELAY_SEC = 20
 # 이 프로세스에서 404 를 기다려 봤는데 끝까지 404 였다 — 다음 호출부터는 안 기다린다(모듈 주석).
 _not_found_gave_up = False
 
+# ── 답이 없는 날 빨리 접기(모듈 주석) ────────────────────────────────────────────────────────
+KRX_DOWN_FILE = "krx-down"
+# 마지막으로 못 받은 지 이만큼 지나면 적은 것을 잊는다.
+KRX_DOWN_TTL_SEC = 30 * 60
+# 떠보기 — 평소 응답은 몇 초 안에 온다. 한 번의 우연한 끊김으로 접지 않게 두 번 묻는다.
+KRX_PROBE_TIMEOUT_SEC = 15
+KRX_PROBE_TRIES = 2
+# 못 받은 직후 같은 프로세스가 다시 묻지 않는 동안. 날짜를 거슬러 도는 호출자가 이 안에 다 지나간다.
+KRX_PROBE_GAP_SEC = 30
+
+# 이 프로세스가 아는 '답이 없던 때'와 '마지막으로 못 받은 때'(epoch 초).
+_down_at: float | None = None
+_missed_at: float | None = None
+_clock = time.time
+
+
+def _state_path() -> Path | None:
+    tmp = os.environ.get("RUNNER_TEMP")
+    return Path(tmp) / KRX_DOWN_FILE if tmp else None
+
+
+def _down_since(now: float) -> float | None:
+    """'답 없음'이 적혀 있고 아직 안 잊었으면 그 때. 파일을 못 읽으면 이 프로세스가 아는 것만 본다."""
+    at = _down_at
+    path = _state_path()
+    if path is not None:
+        try:
+            on_disk = float(path.read_text(encoding="utf-8").strip())
+            at = on_disk if at is None else max(at, on_disk)
+        except (OSError, ValueError):
+            pass
+    return at if at is not None and 0 <= now - at < KRX_DOWN_TTL_SEC else None
+
+
+def _mark_down(now: float) -> None:
+    global _down_at, _missed_at
+    _down_at = _missed_at = now
+    path = _state_path()
+    if path is not None:
+        try:
+            path.write_text(f"{now}\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"[KRX] '답 없음'을 파일에 못 적었습니다({type(exc).__name__}) — 이 스크립트 안에서만 기억합니다")
+
+
+def _clear_down() -> None:
+    global _down_at, _missed_at
+    _down_at = _missed_at = None
+    path = _state_path()
+    if path is not None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # 남아도 다음 호출이 떠보고 지운다
+
+
+def _probe(url: str, bas_dd: str, now: float) -> requests.Response | None:
+    """'답 없음' 상태에서의 호출 한 번. 받으면 상태를 지우고 그 응답을, 못 받으면 None 을 준다(모듈 주석)."""
+    if _missed_at is not None and 0 <= now - _missed_at < KRX_PROBE_GAP_SEC:
+        print(f"[KRX] {bas_dd} 방금 답이 없었습니다 — 묻지 않고 이 날짜를 건너뜁니다")
+        return None
+    why = ""
+    for attempt in range(1, KRX_PROBE_TRIES + 1):
+        try:
+            resp = requests.get(url, params={"basDd": bas_dd}, headers={"AUTH_KEY": KRX_API_KEY}, timeout=KRX_PROBE_TIMEOUT_SEC)
+        except requests.exceptions.RequestException as e:
+            why = str(e)
+        else:
+            if resp.status_code < 500 and resp.status_code != 403:
+                _clear_down()
+                print(f"[KRX] {bas_dd} 다시 답합니다 — 평소대로 묻습니다")
+                return resp
+            why = "일시 차단 403" if resp.status_code == 403 else f"서버 오류 {resp.status_code}"
+        if attempt < KRX_PROBE_TRIES:
+            time.sleep(KRX_RETRY_BASE_DELAY_SEC)
+    _mark_down(_clock())
+    print(f"[KRX] {bas_dd} 아직 답이 없어 이 날짜를 건너뜁니다(짧게 {KRX_PROBE_TRIES}번 물음): {why}")
+    return None
+
 
 def krx_get(url: str, bas_dd: str) -> requests.Response | None:
     """basDd 파라미터로 KRX API에 GET 요청을 보낸다.
@@ -72,8 +180,16 @@ def krx_get(url: str, bas_dd: str) -> requests.Response | None:
     그래도 안 되면 None을 반환한다 — 호출자는 이 날짜만 건너뛰면 되고, 스크립트
     전체를 실패시키지 않아도 된다. 404 도 같은 횟수만큼 재시도하되 끝까지 404 면 그 응답을
     반환한다(모듈 주석). 그 밖의 4xx(401 등)는 재시도 없이 그대로 반환한다.
+
+    앞선 호출(다른 스크립트 포함)이 여섯 번을 다 쓰고도 못 받았으면 길게 기다리지 않는다 — 짧게 떠보고,
+    그래도 답이 없으면 바로 None 이다(모듈 주석 '답이 없는 날은 빨리 접는다').
     """
     global _not_found_gave_up
+    if _down_since(_clock()) is not None:
+        probed = _probe(url, bas_dd, _clock())
+        if probed is None or probed.status_code != 404:
+            return probed
+        # 404 — 서버가 올라오는 중이다. 아래에서 평소대로 기다린다.
     last_error: str | None = None
     not_found_waits = 0
     for attempt in range(1, KRX_MAX_RETRIES + 1):
@@ -113,6 +229,8 @@ def krx_get(url: str, bas_dd: str) -> requests.Response | None:
 
         return resp
 
+    # 여섯 번을 다 써도 답이 없다. 뒤의 호출이 같은 시간을 또 쓰지 않게 적어 둔다(모듈 주석).
+    _mark_down(_clock())
     print(
         f"[WARNING] {bas_dd} 요청이 {KRX_MAX_RETRIES}번 모두 실패해 이 날짜는 "
         f"건너뜁니다: {last_error}"
