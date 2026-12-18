@@ -29,6 +29,8 @@ on:
       - ".github/workflows/daily-update.yml"
       # data-pipeline/tests/test_publish_daily_note_indexnow.py 가 읽는다. IndexNow 키가 노트 스크립트와 같은지 본다.
       - ".github/workflows/indexnow.yml"
+      # tests/krx-refetch.test.ts 가 읽는다. 스텝 목록이 data-pipeline/common/krx_refetch.py 의 대상과 같은지 본다.
+      - ".github/workflows/krx-refetch.yml"
       - ".github/workflows/ci.yml"
   push:
     branches: [main]
@@ -46,6 +48,7 @@ on:
       - ".github/workflows/telegram-broadcast.yml"
       - ".github/workflows/daily-update.yml"
       - ".github/workflows/indexnow.yml"
+      - ".github/workflows/krx-refetch.yml"
 
 jobs:
   routes:

@@ -46,10 +46,11 @@ function isRetryable(e: unknown): boolean {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * 예약이 걸린 워크플로 셋을 시각에 맞춰 깨운다. 어느 크론이 불렀는지로 무엇을 던질지
+ * 예약이 걸린 워크플로 넷을 시각에 맞춰 깨운다. 어느 크론이 불렀는지로 무엇을 던질지
  * 가른다(lib/cron-schedule.ts 의 CRON_TO_JOB).
  *
  *   파이프라인 아침 06:10 · 저녁 17:10 · 채널 발송 수 12:30 · 토 10:30 · 일 21:00 · 사전 스캔 월 10:00
+ *   KRX 아침 자료 다시 받기 매일 08:45
  *
  * ⭐ **깃헙 예약은 셋 다 껐다(2026-08-29).** 시계가 여기 하나뿐이라 "누가 먼저 돌았나"를
  *    따질 경계가 없다. 그래도 아래 '이미 돌았나' 검사는 남긴다 — Vercel 이 같은 예약을
@@ -201,7 +202,9 @@ async function alertOperator(job: Job | null, detail: string): Promise<void> {
     ? ""
     : hasCatchUp(job)
       ? ` ${CATCH_UP_MIN}분 뒤 만회 크론이 한 번 더 봅니다.`
-      : ` 실행이 없으면 손으로 돌려야 합니다: https://github.com/${REPO}/actions/workflows/${job.workflow}`;
+      : job.ifMissed
+        ? ` ${job.ifMissed}`
+        : ` 실행이 없으면 손으로 돌려야 합니다: https://github.com/${REPO}/actions/workflows/${job.workflow}`;
   const text = `⚠️ 파이프라인 시계 — ${name}: ${detail}.${next}`;
   console.error(`[cron] ${text}`);
   const bot = process.env.TELEGRAM_BOT_TOKEN;

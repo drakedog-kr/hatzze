@@ -9,6 +9,7 @@
     { "path": "/api/cron/pipeline", "schedule": "0 12 * * 0" },
     { "path": "/api/cron/pipeline", "schedule": "0 1 * * 1" },
     { "path": "/api/cron/pipeline", "schedule": "30 21 * * *" },
-    { "path": "/api/cron/pipeline", "schedule": "30 8 * * *" }
+    { "path": "/api/cron/pipeline", "schedule": "30 8 * * *" },
+    { "path": "/api/cron/pipeline", "schedule": "45 23 * * *" }
   ]
 }
