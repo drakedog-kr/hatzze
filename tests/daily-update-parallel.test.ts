@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -304,8 +304,15 @@ describe("요약표", () => {
     const env = join(dir, "env");
     const summary = join(dir, "summary");
     writeFileSync(env, "");
+    // 알림 문턱 판정(step_health.py)은 '판정하지 못함'(끝나는 코드 2)으로 흉내 낸다 — 그때 요약은 예전처럼 센 그대로 알린다.
+    // 판정이 있을 때의 배선은 tests/step-health-gate.test.ts 가 본다. 진짜 python 이 돌면 DB 를 건드리니 PATH 앞에 흉내를 둔다.
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "python"), "#!/bin/bash\nexit 2\n");
+    writeFileSync(join(bin, "timeout"), '#!/bin/bash\nshift\nexec "$@"\n');
+    for (const f of ["python", "timeout"]) chmodSync(join(bin, f), 0o755);
     const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-      env: { NODE_ENV: "test", PATH: process.env.PATH ?? "/usr/bin:/bin", GITHUB_ENV: env, GITHUB_STEP_SUMMARY: summary, BESTSELLER_MISSING_DAYS: days },
+      env: { NODE_ENV: "test", PATH: `${bin}:/usr/bin:/bin`, GITHUB_ENV: env, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: dir, BESTSELLER_MISSING_DAYS: days },
       encoding: "utf8",
     });
     return { status: r.status, env: readFileSync(env, "utf8"), summary: readFileSync(summary, "utf8") };

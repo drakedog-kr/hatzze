@@ -1439,6 +1439,17 @@ jobs:
 
       # ⚠️ 국장 미리보기(`kr_preview`)는 2026-10-17 에 따로 잡으로 떼며 이 표에서 뺐다. 요약 · 실패 알림은 그 잡에
       #    있다(맨 앞 줄이던 까닭 — 실패해도 잡이 흘러 아무도 모른다 — 도 그 잡 주석으로 옮겼다).
+      # ⭐ 한 번 실패로는 이슈를 열지 않는다(2026-12-18 #867). '⚠️ 데일리 파이프라인 실패'는 2026-11-01 ~ 12-18 에 일곱 번
+      #    열렸다 — 시장 조치의 KIND 403 셋(#815 · #820 · #832), KRX Open API 가 아침 08:00 KST 부터 한두 시간 답하지 않은
+      #    날 둘(#843 · #867 — 12-03 · 12-11 · 12-18), 개장 전 지금 값 하나(#830), 베스트셀러 원천이 닫힌 것 하나(#798).
+      #    원천이 한동안 답하지 않을 때마다 이슈가 열렸고, 그때마다 그 실패 꼴을 스크립트에서 받아 줬지만 다음엔 다른 꼴로 왔다.
+      #    그래서 배당 · ETF 묶음(#859)과 같은 잣대를 쓴다 — 실패한 스텝의 **마지막 성공**이 이틀 넘게 전일 때만 알린다
+      #    (data-pipeline/common/step_health.py · 묶음 키 update). 그 안쪽 실패는 경고(`::warning`)만 남고 잡은 성공으로
+      #    끝난다. 지표가 실제로 낡았는지는 check_freshness.py 가 따로 본다.
+      # ⭐ 유예 없이 알리는 것 셋: 점수 계산(calculate_score.py) · 자료 정체 감시(check_freshness.py) · 빈 날이 사흘째인
+      #    베스트셀러. 앞의 둘은 한 번 실패가 곧 화면의 낡음이다.
+      # ⚠️ 판정을 못 하면(표가 없다 · DB 를 못 읽었다 · 파이썬이 죽었다 · 3분을 넘겼다) 예전처럼 실패를 전부 알린다.
+      # ⚠️ 이 묶음의 스텝이 처음 판정되는 실행에서 실패하면 '성공 기록 없음'으로 바로 알린다(한 번 성공하면 기록이 생긴다).
       - name: Summarize results
         if: always()
         env:
@@ -1455,6 +1466,9 @@ jobs:
 
           failed=0
           failed_list=""
+          pairs=()
+          # 유예 없이 알리는 스텝(위 주석). 베스트셀러는 빈 날 문턱을 넘긴 날 아래에서 더한다.
+          urgent=(--urgent "calculate_score.py" --urgent "check_freshness.py")
           for i in "${!names[@]}"; do
             script="${names[$i]}"
             outcome="${outcomes[$i]}"
@@ -1462,28 +1476,50 @@ jobs:
             case "$outcome" in
               success)
                 echo "| $script | success |" >> "$GITHUB_STEP_SUMMARY"
+                pairs+=("$script=success")
                 ;;
               skipped)
-                # 'skipped'는 실패가 아니다. 위 스텝들 중 조건이 붙은 건 채널 발송
-                # 하나뿐이고, 그건 아침 실행·재실행에서 **일부러** 건너뛴다(그 스텝의
-                # 주석 참고). 이걸 실패로 세면 매일 아침 알림 이슈가 열린다.
+                # 'skipped'는 실패가 아니다. 저녁에만 도는 스텝(디시 · 뉴스 감성 · 개장 전 지금 값)을 아침에
+                # **일부러** 건너뛴 것이다. 이걸 실패로 세면 매일 아침 알림 이슈가 열린다. 판정에도 안 넘긴다.
                 echo "| $script | skipped (예정된 건너뜀) |" >> "$GITHUB_STEP_SUMMARY"
                 ;;
               *)
+                shown="$script"
                 # 베스트셀러는 그날 행이 사흘 연속 빈 때만 센다(위 '베스트셀러 빈 날 세기' 스텝). 일수를 못 쟀으면 센다.
-                if [ "$script" = "fetch_bestseller_ratio.py" ] && [[ "$BESTSELLER_MISSING_DAYS" =~ ^[0-9]+$ ]]; then
-                  if [ "$BESTSELLER_MISSING_DAYS" -lt 3 ]; then
-                    echo "| $script | $outcome (빈 날 ${BESTSELLER_MISSING_DAYS}일 · 3일부터 알림) |" >> "$GITHUB_STEP_SUMMARY"
-                    continue
+                if [ "$script" = "fetch_bestseller_ratio.py" ]; then
+                  if [[ "$BESTSELLER_MISSING_DAYS" =~ ^[0-9]+$ ]]; then
+                    if [ "$BESTSELLER_MISSING_DAYS" -lt 3 ]; then
+                      echo "| $script | $outcome (빈 날 ${BESTSELLER_MISSING_DAYS}일 · 3일부터 알림) |" >> "$GITHUB_STEP_SUMMARY"
+                      continue
+                    fi
+                    shown="$script (빈 날 ${BESTSELLER_MISSING_DAYS}일 연속)"
+                    urgent+=(--urgent "$script=빈 날 ${BESTSELLER_MISSING_DAYS}일 연속")
+                  else
+                    urgent+=(--urgent "$script=빈 날을 못 셈")
                   fi
-                  script="$script (빈 날 ${BESTSELLER_MISSING_DAYS}일 연속)"
                 fi
-                echo "| $script | $outcome |" >> "$GITHUB_STEP_SUMMARY"
+                echo "| $shown | $outcome |" >> "$GITHUB_STEP_SUMMARY"
+                pairs+=("$script=$outcome")
                 failed=1
-                failed_list="${failed_list:+$failed_list, }$script"
+                failed_list="${failed_list:+$failed_list, }$shown"
                 ;;
             esac
           done
+
+          # 마지막 성공이 이틀 넘게 전인 스텝만 남긴다(위 주석). 성공한 스텝의 마지막 성공도 여기서 적으니 실패가 없어도 돈다.
+          # 판정 파일의 첫 줄이 0 · 1 이 아니면 판정하지 못한 것이다 — 위에서 센 그대로 전부 알린다.
+          verdict="$RUNNER_TEMP/step-health-update.txt"
+          rm -f "$verdict"
+          judged=""
+          if timeout 180 python data-pipeline/scripts/step_health.py --group update --label "데일리 파이프라인" --out "$verdict" "${urgent[@]}" "${pairs[@]}"; then
+            judged=$(sed -n 1p "$verdict" 2>/dev/null || true)
+          fi
+          if [ "$judged" = "0" ] || [ "$judged" = "1" ]; then
+            failed="$judged"
+            failed_list=$(sed -n 2p "$verdict")
+          else
+            echo "[알림 문턱] 판정하지 못했습니다 — 실패한 스텝을 전부 알립니다"
+          fi
 
           if [ "$failed" = "1" ]; then
             # 실패한 스크립트 목록을 다음(알림) 스텝에서 쓸 수 있게 넘긴다.
@@ -1503,7 +1539,7 @@ jobs:
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           failed="${FAILED_SCRIPTS:-요약 탭에서 확인}"
           title="⚠️ 데일리 파이프라인 실패"
-          note=$(printf '데일리 업데이트 실행이 실패했습니다.\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s\n\n다음 예약 실행(하루 2회)이 성공하면 데이터는 자동으로 만회됩니다. 계속 실패하면 확인이 필요합니다.' \
+          note=$(printf '데일리 업데이트 실행이 실패했습니다.\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s\n\n이 이슈는 한 번 실패로는 열리지 않습니다. 실패한 스텝의 마지막 성공이 이틀 넘게 전일 때만 열리고, 괄호 안이 그 마지막 성공입니다(`data-pipeline/common/step_health.py`). 점수 계산(`calculate_score.py`) · 자료 정체 감시(`check_freshness.py`) · 빈 날이 사흘째인 베스트셀러는 유예 없이 알립니다. 괄호가 없으면 마지막 성공을 못 읽어 실패한 스텝을 전부 실은 것이거나(표 `pipeline_step_health`), 요약 앞의 준비 스텝(체크아웃 · 설치)이 죽은 것입니다.' \
             "$(date -u '+%Y-%m-%d %H:%M')" "$failed" "$run_url")
           existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
