@@ -27,9 +27,8 @@ telegram_message_stocks 를 telegram_messages 에 !inner 로 조인해(복합 FK
 
 ⚠️ 페이징 필수. 인기 종목은 7일치가 1,000행을 훌쩍 넘고(SK하이닉스 2,822행),
 PostgREST 는 넘친 만큼을 **에러 없이** 잘라서 채널 수가 조용히 적게 나온다.
-정렬 키는 두 함수가 다르다 — 종목으로 좁히는 `_mentions_by_code` 는 유일한 `id` 를
-쓰고(common/supabase_client.load_all 주석), 날짜로 좁히는 `_window_message_keys` 는
-그 필터와 같은 축인 `posted_at` 을 쓴다. 까닭은 그 함수 docstring 에 적었다.
+정렬 키는 두 함수 다 **좁히는 필터와 같은 축**이다 — 종목으로 좁히는 `_mentions_by_code` 는
+`(stock_code, id)`, 날짜로 좁히는 `_window_message_keys` 는 `posted_at`. 까닭은 각 함수 docstring 에 적었다.
 
 ⚠️⚠️ **OFFSET 이 아니라 키셋으로 넘긴다.** 조인과 날짜 필터가 걸린 질의에 OFFSET 을 쓰면
 페이지마다 그 필터를 다시 적용하고 건너뛴 행까지 훑는다. 2026-08-13·08-14 실행에서
@@ -153,21 +152,41 @@ def _mentions_by_code(db, codes: set[str]) -> dict[str, list[tuple[str, int]]]:
     ⚠️ 종목 수가 적으면 `.in_()` 으로 서버에서 좁힌다. 목록이 길어지면 URL 이 커져
     **요청 자체가 안 나가므로**(PR #336 에서 밟았다) 상한을 두고, 넘으면 전부 받아서
     메모리에서 고른다. 실호출은 60종목(관심의 폭)·3~5종목(급부상·방송)이라 늘 좁은 쪽이다.
+
+    ⚠️ **좁혀 읽을 때는 `(stock_code, id)` 복합 키셋으로 넘긴다(2026-12-20).** 예전엔 `order id` 였다.
+    종목으로 좁힌 조회를 id 순으로 1,000건씩 끊으면 기본키 인덱스를 id 순으로 걸으며 그 종목 행을 1,000건 만날
+    때까지 거르는 계획이 후보에 남는다(common/supabase_client.load_window_keyset 주석의 그 병 — 저쪽은 시각 필터,
+    이쪽은 종목 필터다). 정렬을 필터와 같은 축으로 잡으면 기본키 인덱스가 이 정렬을 못 줘 그 계획이 빠진다.
+    계획 자체는 못 본다(PostgREST 의 plan 미디어 타입이 꺼져 있다). 아래 실측이 근거다.
+
+        2026-12-20 08:10 KST  일요일 아침 실행이 표 542,037행을 통째로 다시 쓴 직후, 급부상 유령 감시의 이 조회가
+                              57014(statement timeout)로 죽었다(이슈 #872 의 '로그를 못 읽었습니다' 댓글)
+        2026-12-20 18:5x KST  로컬에서 같은 조회가 57014 로 한 번 죽고 몇 초 뒤엔 통과했다
+        같은 날 저녁, 같은 연결에서 두 조회를 번갈아 쟀다(행 집합은 세 벌 다 같다)
+                                            order id                       order stock_code,id
+          급부상 카드 10종목  11,748행       쪽 최악 5.42초 · 중앙 0.06초    쪽 최악 0.16초 · 중앙 0.05초   (23회씩)
+          언급 상위 60종목   131,453행      쪽 최악 2.06초 · 전체 16~19초   쪽 최악 0.17초 · 전체 9.4초    (3회씩)
+
+    다음 쪽은 `stock_code >= 마지막코드 AND (stock_code > 마지막코드 OR id > 마지막id)` 다. 첫 조건이 인덱스
+    시작점이고 괄호가 같은 종목의 앞 행을 뺀다. 종목코드와 uuid 는 쉼표 · 괄호가 없어 `or=` 에 그대로 들어간다.
+    받은 행은 종목별 목록에 담고 부르는 쪽이 집합으로 세므로, 행이 오는 순서가 바뀌어도 결과는 같다.
+
+    ⚠️ 표 전체를 읽는 쪽(종목이 IN_LIST_MAX 를 넘을 때)은 `order id` 그대로다 — 거기선 기본키 걷기가 옳은 계획이다.
     """
     narrow = len(codes) <= IN_LIST_MAX
     out: dict[str, list[tuple[str, int]]] = {}
+    last_code: str | None = None
     last_id: str | None = None
     while True:
-        q = (
-            db.table("telegram_message_stocks")
-            .select("id,channel_handle,message_id,stock_code,method")
-            .order("id")
-            .limit(PAGE)
-        )
+        q = db.table("telegram_message_stocks").select("id,channel_handle,message_id,stock_code,method").limit(PAGE)
         if narrow:
-            q = q.in_("stock_code", sorted(codes))
-        if last_id is not None:
-            q = q.gt("id", last_id)
+            q = q.in_("stock_code", sorted(codes)).order("stock_code").order("id")
+            if last_id is not None:
+                q = q.gte("stock_code", last_code).or_(f"stock_code.gt.{last_code},id.gt.{last_id}")
+        else:
+            q = q.order("id")
+            if last_id is not None:
+                q = q.gt("id", last_id)
         page = execute_with_retry(q).data or []
         if not page:
             break
@@ -177,7 +196,7 @@ def _mentions_by_code(db, codes: set[str]) -> dict[str, list[tuple[str, int]]]:
                 out.setdefault(r["stock_code"], []).append(
                     (r["channel_handle"], r["message_id"])
                 )
-        last_id = page[-1]["id"]
+        last_code, last_id = page[-1]["stock_code"], page[-1]["id"]
         if len(page) < PAGE:
             break
     return out
