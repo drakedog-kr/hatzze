@@ -759,10 +759,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PHANTOM_JUDGED_ISSUES: /tmp/phantom_judged.json
         run: |
-          set -o pipefail
           gh issue list --state closed --search "급부상 카드에 유령 종목이 의심됩니다 in:title" --limit 50 \
             --json number,stateReason,body,comments > "$PHANTOM_JUDGED_ISSUES" || echo '[]' > "$PHANTOM_JUDGED_ISSUES"
+          # 끝나는 코드로 가른다(2026-12-20 #872) — 0 이상 없음 · 3 의심(스크립트의 EXIT_SUSPECT) · 그 밖은 감시가 돌다 죽은 것.
+          # 예전엔 의심도 죽은 것도 1 이라, 12-20 아침 조회 시간 제한(57014)으로 죽은 실행이 '유령 의심' 이슈에 댓글로 달렸다.
+          # 아래 두 알림이 이 result 를 본다 — suspect 는 '유령 의심' 이슈로, crashed 는 '유령 감시 중단' 판정으로 간다.
+          set +e
           python data-pipeline/scripts/check_phantom_stocks.py | tee /tmp/phantom.log
+          code=${PIPESTATUS[0]}
+          set -e
+          case "$code" in
+            0) echo "result=clear" >> "$GITHUB_OUTPUT" ;;
+            3) echo "result=suspect" >> "$GITHUB_OUTPUT"; exit 1 ;;
+            *) echo "result=crashed" >> "$GITHUB_OUTPUT"
+               echo "::warning title=급부상 유령 감시가 돌다 죽었습니다::끝난 코드 $code — 유령 의심이 아닙니다. 다음 실행이 다시 봅니다"
+               exit 1 ;;
+          esac
 
       # ── 미장 카더라 ────────────────────────────────────────────────────
       # 같은 메시지를 미국 종목 사전으로 한 번 더 읽는다. 수집을 새로 하지 않는다 —
@@ -1772,8 +1784,12 @@ jobs:
       #    한 줄 요약(LLM)도 뒤에서 그 유령을 요약한다. 즉 이 이슈는 '막았다'가 아니라
       #    **'나갔으니 와서 보라'** 는 알림이다. 고쳐서 머지해야 다음 실행에서 사라진다.
       #    막는 쪽(카드에서 빼기·방송 차단)은 잣대를 30일밖에 못 봐서 일부러 안 했다.
+      #
+      # ⚠️ **의심을 찾았을 때만 연다(2026-12-20 #872).** 스텝이 실패했다는 것만 보면 스크립트가 돌다 죽은 실행도 여기로 온다 —
+      #    12-20 아침에 조회 시간 제한(57014)으로 죽은 실행이 "로그를 못 읽었습니다"라는 댓글로 달렸다. 죽은 실행은 아래
+      #    '유령 감시 중단' 쪽이 따로 센다.
       - name: Alert on 급부상 유령 의심 (open/update GitHub issue)
-        if: ${{ !cancelled() && steps.telegram_phantom.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.telegram_phantom.outputs.result == 'suspect' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -1798,6 +1814,63 @@ jobs:
           # 간다 — 여기 이슈는 봇이 열고 라벨도 멘션도 없어서, 안 붙이면 닿는지 여부가
           # 전적으로 그 설정에 달린다.
           # ⚠️ 실패해도 이슈는 남긴다. 알림 통로를 넓히려다 이슈 자체를 잃으면 본말이 뒤집힌다.
+          gh issue edit "${number:-$existing}" --add-assignee "${{ github.repository_owner }}" >/dev/null \
+            || echo "담당자 지정에 실패했습니다 — 이슈는 열려 있습니다"
+          exit 1
+
+      # ── 유령 감시가 돌다 죽은 실행 ───────────────────────────────────────
+      # 감시 스크립트가 예외로 죽은 것은 유령 의심이 아니다. 화면 값과도 무관하다(이 스텝은 아무것도 안 쓴다). 그래서 한 번
+      # 죽은 것으로는 이슈를 열지 않고, 배당 · ETF · 지표 묶음과 같은 잣대를 쓴다 — **마지막으로 끝까지 돈 때**가 이틀 넘게
+      # 전일 때만 알린다(data-pipeline/common/step_health.py · 묶음 키 phantom). 그 안쪽이면 경고(`::warning`)만 남는다.
+      # ⭐ 의심을 찾은 실행도 끝까지 돈 것이라 성공으로 적는다.
+      # ⚠️ 추출이 실패해 감시를 건너뛴 실행은 여기서 안 센다(result 가 비어 있다) — 그쪽은 '국장 카더라 집계 중단'이 알린다.
+      # ⚠️ 판정을 못 하면(DB 를 못 읽었다 · 파이썬이 죽었다 · 3분을 넘겼다) 다른 묶음처럼 한 번 죽은 것도 알린다.
+      # ⚠️ 이 묶음이 처음 판정되는 실행에서 죽으면 '성공 기록 없음'으로 바로 알린다(한 번 끝까지 돌면 기록이 생긴다).
+      - name: Summarize 급부상 유령 감시
+        id: phantom_health
+        if: ${{ !cancelled() && steps.telegram_phantom.outputs.result != '' }}
+        run: |
+          outcome=success
+          [ "${{ steps.telegram_phantom.outputs.result }}" = "crashed" ] && outcome=failure
+          failed=0
+          failed_list=""
+          [ "$outcome" = "success" ] || { failed=1; failed_list="check_phantom_stocks.py"; }
+
+          verdict="$RUNNER_TEMP/step-health-phantom.txt"
+          rm -f "$verdict"
+          judged=""
+          if timeout 180 python data-pipeline/scripts/step_health.py --group phantom --label "급부상 유령 감시" --out "$verdict" "check_phantom_stocks.py=$outcome"; then
+            judged=$(sed -n 1p "$verdict" 2>/dev/null || true)
+          fi
+          if [ "$judged" = "0" ] || [ "$judged" = "1" ]; then
+            failed="$judged"
+            failed_list=$(sed -n 2p "$verdict")
+          else
+            echo "[알림 문턱] 판정하지 못했습니다 — 죽은 실행이면 알립니다"
+          fi
+
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          echo "PHANTOM_FAILED_SCRIPTS=$failed_list" >> "$GITHUB_ENV"
+
+      - name: Alert on 급부상 유령 감시 중단 (open/update GitHub issue)
+        if: ${{ !cancelled() && steps.phantom_health.outputs.failed == '1' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          failed="${PHANTOM_FAILED_SCRIPTS:-check_phantom_stocks.py}"
+          title="⚠️ 급부상 유령 감시 중단"
+          # ⚠️ 본문 형식 문자열은 **한 줄**로 둔다(위 알림들과 같은 이유 — 여러 줄로 적으면 블록 스칼라가 끊긴다).
+          note=$(printf '급부상 카드 유령 감시가 돌다 죽었습니다. 유령 의심이 아니라 감시 스크립트가 끝까지 못 돈 것입니다. 화면 값은 이 스텝과 무관하고, 그동안 카드에 유령이 올라와도 알림이 안 갑니다.\n\n- 시각(UTC): %s\n- 실패 스텝: %s\n- 로그/요약: %s\n\n이 이슈는 한 번 죽은 것으로는 열리지 않습니다. 마지막으로 끝까지 돈 때가 이틀 넘게 전일 때만 엽니다(`data-pipeline/common/step_health.py`).\n\n확인 순서: 실행 로그의 `(텔레그램) 급부상 카드 유령 감시` 스텝에서 Traceback 을 볼 것. `57014`(statement timeout)면 어느 조회인지부터 가른다 — `common/channel_breadth.py` 의 두 조회와 `check_phantom_stocks.load_mentions`.' \
+            "$(date -u '+%Y-%m-%d %H:%M')" "$failed" "$run_url")
+          existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$note"
+            echo "기존 알림 이슈 #$existing 에 코멘트 추가"
+          else
+            number=$(gh issue create --title "$title" --body "$note" | sed 's#.*/##')
+            echo "새 알림 이슈 #$number 생성"
+          fi
           gh issue edit "${number:-$existing}" --add-assignee "${{ github.repository_owner }}" >/dev/null \
             || echo "담당자 지정에 실패했습니다 — 이슈는 열려 있습니다"
           exit 1

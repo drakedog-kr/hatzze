@@ -140,6 +140,16 @@ PHANTOM_JUDGED_ISSUES 로 gh issue list 결과를 넘긴다). 지금 창의 묶�
     (`우크라이나 인프라 피격 뉴스와 착각한 관심`) 하나뿐이다. 위 유령 창의 나머지는 LLM 이 그럴듯하게 덮었다
     (보령 `글로벌 LNG 가격 강세 시 이익 확대 기대` · 나노 `AI 이미지 생성 기술 확산 속 나노공정 수요 기대감`).
 
+## 끝나는 코드 (2026-12-20)
+
+    0   이상 없음
+    3   의심을 찾았다(EXIT_SUSPECT) — 워크플로가 이 코드일 때만 '유령 의심' 이슈에 적는다
+    그 밖   감시가 돌다 죽었다(조회 시간 제한 · 예외). 유령 의심이 아니다
+
+예전엔 의심도 1 로 끝나 파이썬이 예외로 죽은 것(역시 1)과 워크플로에서 안 갈렸다. 2026-12-20 아침 실행에서 이 스크립트가
+조회 시간 제한(57014)으로 죽자 알림 스텝이 '유령 의심' 이슈(#872)에 "로그를 못 읽었습니다"라고 댓글을 달았다.
+죽은 실행은 워크플로가 따로 센다 — 마지막으로 끝까지 돈 때가 이틀 넘게 전일 때만 알린다(common/step_health.py · 묶음 키 phantom).
+
 실행:
     cd data-pipeline && python scripts/check_phantom_stocks.py
     python scripts/check_phantom_stocks.py --backtest 30   # 지난 30일 카드로 되돌려 재기
@@ -182,6 +192,9 @@ TRACE_MAX_MENTIONS = 12
 TRACE_RATIO = 0.5
 # 사람이 진짜로 판정한 경보 이슈(gh issue list JSON)의 경로. 없으면 판정 기록 없이 돈다.
 JUDGED_ENV = "PHANTOM_JUDGED_ISSUES"
+# 의심을 찾았을 때 끝나는 코드(문두 '끝나는 코드' 절). 파이썬이 예외로 죽으면 1 · argparse 가 2 라 그 둘을 피한다.
+# ⚠️ .github/workflows/daily-update.yml 의 '급부상 카드 유령 감시' 스텝이 이 숫자를 그대로 쓴다. 바꾸면 같이 바꿀 것.
+EXIT_SUSPECT = 3
 # 의심 줄의 종목코드와 묶음 해시. 줄 꼴은 main 의 출력(`- 천보(278280): … · 묶음 1a2b3c4d+…`).
 JUDGED_LINE_RE = re.compile(r"\(([0-9A-Z]{6})\)[^\n]*?묶음 ([0-9a-f]{8}(?:\+[0-9a-f]{8})*)")
 # 본문 해시 전 지우는 것. 채널마다 다른 꼬리말·링크가 붙어 같은 글이 달라 보인다.
@@ -426,7 +439,7 @@ def main() -> None:
         "눈에 띄는 표기가 진짜 범인을 가린다(2026-09-07 아스트라 4건이 아스트로처럼 1건을 가렸다). "
         "결을 가리는 표는 config/stock_extraction.py 문두에 있다."
     )
-    sys.exit(1)
+    sys.exit(EXIT_SUSPECT)
 
 
 if __name__ == "__main__":
