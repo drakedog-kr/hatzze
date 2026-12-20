@@ -123,6 +123,8 @@ CODE_ANNOTATION_RE = re.compile(r"\(\d{6}\)")
 # 태그 줄과 ⏰ 사이엔 줄바꿈이 있다(`레이, 배럴\n⏰ 2026-09-11`) — 공백을 뭉갠 표본으로 재고
 # 한 줄로 짜면 하나도 안 걸린다(2026-09-15 에 그렇게 한 번 헛돌았다).
 NEWSBOT_TAG_RE = re.compile(r"📰 \[[^\]\n]*\][^⏰]{0,300}⏰")
+# 이름 뒤에 띄어 쓴 한글 낱말(prefix_context · config 결 ⑧). 홀로 선 `등` 은 뒷말로 안 친다 — 그 함수 주석.
+PREFIX_TAIL_RE = re.compile(r"[ \t]+(?!등(?![가-힣]))[가-힣]")
 
 # ── 종목 표기 자리(notation_context · config 결 ⑨) ───────────────────────────────────
 # 한 글자 이름은 이 자리에서만 인정한다. 낱말은 config 쪽 목록이 정한다(전 종목의 인정된 자리에서 센 닫힌 집합).
@@ -492,11 +494,15 @@ def prefix_context(text: str, end: int) -> bool:
 
     ⚠️ **PREFIX_NAMES 에만 건다.** 종목명 뒤에 띄어 쓴 한글 낱말이 오는 진짜 언급은 흔하다
     (`케이프 등 조선·기자재주 강세`). 어느 이름에 걸어도 되는지는 config 쪽 목록 주석에 적었다.
+
+    뒷말이 홀로 선 `등` 이면 꾸밈이 아니다(2026-12-20). `등` 은 앞 낱말을 늘어놓는 말이라 이름이 그 낱말을 꾸미지 않는다 —
+    `현대엘리베이터, 신원 등` 은 종목을 늘어놓은 줄이다. 진짜 언급 뒤에 띄어 쓴 한글 낱말 가운데 가장 흔한 것도 이 낱말이다
+    (config PREFIX_NAMES 주석의 3,950자리). `등급` · `등락` 처럼 글자가 이어지면 예전대로 뒷말로 본다.
     """
     annotation = CODE_ANNOTATION_RE.match(text, end)
     if annotation:
         end = annotation.end()
-    return bool(re.match(r"[ \t]+[가-힣]", text[end:]))
+    return bool(PREFIX_TAIL_RE.match(text, end))
 
 
 def is_publisher_name(key: str) -> bool:

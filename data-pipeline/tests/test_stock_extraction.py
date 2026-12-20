@@ -2049,6 +2049,120 @@ def test_shinheung_cue_does_not_take_other_stocks_in_the_same_message():
     assert _shinheung(text) == {"173130"}
 
 
+# ── 2026-12-20: 신원(009270) ← `신원 확인` · `신원 관리` 할 때의 신원(이슈 #872) ───────────────────────────────
+# 사례는 전 기간 코퍼스의 실제 문장이다. 근거와 수치는 config/stock_extraction.py 의 PREFIX_NAMES · HOMONYM_CUES["신원"] 주석.
+
+
+def _sinwon(text: str) -> set[str]:
+    from config.stock_extraction import HEAD_NOUN_NAMES, PREFIX_NAMES
+
+    assert "신원" in HEAD_NOUN_NAMES and "신원" in PREFIX_NAMES  # 실제 목록을 따른다 — 빠지면 아래가 샌다
+    match_to_code = {"신원": "009270", "신흥": "004080", "나노": "187790", "현대엘리베이터": "017800", "SK하이닉스": "000660"}
+    pattern, caseless = build_pattern(list(match_to_code))
+    ambiguous = set(match_to_code) & AMBIGUOUS_NAMES
+    return set(extract(text, pattern, match_to_code, {k: "dict" for k in match_to_code}, ambiguous, caseless))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 경보가 난 창(12-17~19)의 네 건 가운데 둘 — 따옴표와 쉼표 뒤라 앞 낱말 규칙(HEAD_NOUN_NAMES)이 못 본 자리
+        "기업의 AI 에이전트 도입이 급증하면서 생기는 '신원 관리 사각지대'를 해소하기 위함",
+        "별도의 업무 시스템 구축, 신원 인증 체계 마련, 금융기관과의 지급 절차 연계, 추가적인 운영인력 투입까지 동시에 필요해지고 있음.",
+        # 전 기간에서 가장 많던 꼴
+        "제주 무수천 인근서 또 변사체 발견…남성 시신, 신원 확인 중",
+        "옥타 -8%\n\n'신원 보안'에 강점이 있는 사이버보안 기업 옥타가 실적 발표 후 주가가 하락했습니다.",
+        "사건 경위. 신원 미상의 외부인이 학교 행정실에 허가 없이 들어간 뒤",
+        "📉 코인원 (-10)\n고객 데이터 유출 및 피싱/신원 도용 주의 당부",
+        "1. 국가 모바일 신분증을 구현한 디지털 신원인증 기업\n- 신원 확인과 접근 권한 관리를 수행하는 디지털 신원인증 기업",
+        "네덜란드 보건복지체육부 장관의 비보프(Bibob, 신원 및 배경 조사) 최종 결정이 확정되지 않은 상태에서",
+    ],
+)
+def test_sinwon_before_a_spaced_word_is_not_the_stock(text):
+    assert "009270" not in _sinwon(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 조사가 붙었거나 쉼표 · 가운뎃점 · 괄호로 이어져 뒤 자리 규칙이 못 보는 꼴 — 단서가 맡는다
+        "또한 고유한 역할, 신원, 이메일을 가진 하위 에이전트를 구성해 다단계 작업을 수행할 수 있으며",
+        "포트폴리오를 보유한 글로벌 지주회사로 콘텐츠, 신원, 커머스 및 퍼포먼스 마케팅 분야에서 사업을 영위하고 있다.",
+        "이는 지난달 ‘제인 도’(신원을 밝히지 않은 여성을 가리키는 가명)로 알려진 여성이 소송을 낸 데 따른 것이다.",
+        "6. 신원을 확인해 보니 그 인물이 엔비디아 CEO 젠슨 황이었다는 이야기.",
+        "투자자에게 이는 보안 섹터 전체가 아닌, 신원, 권한, 클라우드, 애플리케이션, 네트워크 등에서 실제 행동을 통제하는 계층의",
+        "AI해킹 급증에...블록체인, 신원·권한 확인 대안될까\nhttps://www.sedaily.com/article/20100125",
+        "지난 금요일, 신원이 밝혀지지 않은 한 트레이더가 오늘 만기인 엔비디아($NVDA) 행사가 160달러 콜옵션에 340만 달러를 투자했다.",
+        "약 6.5억 달러를 조달했으며, 신원이 공개되지 않은 고객으로부터 15억 달러 이상의 추가 선급금을 받을 것으로 예상",
+        "기업들에 디지털 시스템 업그레이드를 촉구하면서, 신원·접근 관리(IAM) 기업 옥타(NAS:OKTA)를 비롯한 주요 사이버보안주가",
+        "바클레이스는 피해 유형을 기밀 데이터 유출, 통신 탈취, 신원·인증 위조, 자산 소유권 침해 네 가지로 나눴습니다.",
+        "필요 이상의 민감 데이터를 돌려줄 수 있음. 신원(identity)은 누가 연결하는지만 알려줄 뿐",
+    ],
+)
+def test_sinwon_with_josa_or_in_a_listing_of_concepts_is_not_the_stock(text):
+    assert "009270" not in _sinwon(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(유가)신원 - 반기보고서 (2026.06)\nhttp://dart.fss.or.kr/api/link.jsp?rcpNo=1",
+        "신원(009270)\n반기보고서 (2026.06)(연결)\n\n[영업이익] 76 억원",
+        "2026.08.14 16:35:03\n기업명: 신원(시가총액: 1,228억) A009270\n보고서명: 반기보고서 (2026.06)",
+        "[실적속보]신원, 3년 중 최고 매출 달성, 영업이익은 전년동기 대비 644%↑ (연결)",
+        "신원, 창립 이래 최대 매출…17%대 급등[특징주]\nhttps://www.edaily.co.kr/news/newspath.asp",
+        "[+19.1%/ 166억] 대아티아이\n[+16.2%/ 70억] 신원\n[+11.4%/ 7억] 모나용평",
+        "신원 (1,427억) +16.2%\n- 2분기 역대 최대 실적 발표에 따른 긍정적 시장 반응.",
+        "· 후성(+4.60%) 상반기 영업익 123%↑\n· 신원(+8.41%) 2분기 역대 최대 실적",
+        "[관련 종목] 아난티 | 현대엘리베이 | 신원 | 대아티아이 | 푸른기술",
+        "한국알콜/ 자기주식취득결정/  상세보기 \n신원/ 자기주식취득결정/  상세보기 \n미원상사/ 자기주식취득결정/  상세보기 ",
+        "대아티아이, 현대엘리베이터, 신원, 모나용평, 비비안, 부산산업",
+        # 이름 뒤가 줄바꿈이면 다음 줄 첫 낱말은 뒷말이 아니다
+        "신원\n(009270)\n( -1.87% )\n시간외 일부 남북경협/ 패션/의류 테마 하락",
+        # 홀로 선 `등` 은 뒷말이 아니다 — 종목을 늘어놓은 줄의 끝이다(전 기간 진짜 3건이 이 꼴)
+        "재영솔루텍, TP, 대아티아이, 현대엘리베이터, 신원 등\n\n☀️모닝리포트 바로가기 : https://vo.la/o35zFbX",
+        "현대엘리베이터, 신원 등 남북경협주가 강세를 보였다.",
+    ],
+)
+def test_sinwon_stock_mentions_survive(text):
+    assert "009270" in _sinwon(text)
+
+
+def test_sinwon_cue_does_not_take_other_stocks_in_the_same_message():
+    # 단서는 그 이름만 거른다. 같은 글의 다른 종목은 그대로다.
+    text = "SK하이닉스/ 자기주식취득결정/ 상세보기\n\n· 신원을 밝히지 않은 관계자에 따르면"
+    assert _sinwon(text) == {"000660"}
+
+
+@pytest.mark.parametrize(
+    ("text", "tail"),
+    [
+        ("신원 등\n", False),  # 줄 끝
+        ("신원 등 남북경협주", False),  # 띄어 쓴 다음 낱말
+        ("신원 등, 의류주", False),
+        ("신원(009270) 등 의류주", False),  # 코드 주석 뒤
+        ("신원 등급 조정", True),  # `등` 으로 시작하는 다른 낱말은 예전대로 뒷말이다
+        ("신원 등록 절차", True),
+        ("신원 등을 확인", True),  # 조사가 붙은 `등을` 은 그대로 뒷말로 둔다 — 진짜에서 본 적 없는 꼴이라 넓히지 않는다
+        ("신원 확인", True),
+        ("신원, 권한", False),
+        ("신원\n확인", False),
+    ],
+)
+def test_prefix_context_does_not_count_a_standalone_deung_as_a_tail(text, tail):
+    from extract_telegram_stocks import prefix_context
+
+    assert prefix_context(text, len("신원")) is tail
+
+
+def test_standalone_deung_also_lets_the_other_prefix_names_through():
+    # 같은 함수를 쓰는 나노 · 신흥도 종목을 늘어놓은 줄의 끝(`… 등`)에서는 살아난다. `신흥 등 치과주` 는 PREFIX_NAMES 주석이
+    # 죽는다고 적어 둔 진짜 꼴이었다.
+    assert "004080" in _sinwon("덴티움, 신흥 등 치과주 강세")
+    assert "004080" not in _sinwon("신흥 시장 통화가 강세를 보이고 있습니다.")
+    assert "187790" not in _sinwon("나노 소재 기업들이 강세")
+
+
 # ── 2026-12-11 스캔(이슈 #854): 앤트로픽 · 사노피 · 인스메드 · 토요타 · 루브릭 · 오토데스크 · 심보틱 · 애로우헤드 · 세일포인트 · 센티넬원 · 콜스 ──
 # 사례는 코퍼스의 실제 문장이다. 근거와 수치는 config/us_stock_extraction.py 의 US_NAMES · NEGATIVE_CONTEXT · NEGATIVE_BEFORE 주석.
 
