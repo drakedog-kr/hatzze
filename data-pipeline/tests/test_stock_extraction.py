@@ -2163,6 +2163,117 @@ def test_standalone_deung_also_lets_the_other_prefix_names_through():
     assert "187790" not in _sinwon("나노 소재 기업들이 강세")
 
 
+# ── 2026-12-21: 선진(136490) ← `선진 시장` · `선진 원자로` · `선진 해외 사례` 할 때의 선진 ─────────────────────────────
+# 사례는 전 기간 선진 태그 67건의 실제 문장이다(지어낸 문장은 그렇게 적었다). 근거와 수치는 config/stock_extraction.py 의
+# PREFIX_NAMES · HOMONYM_CUES["선진"] 주석.
+
+
+def _sunjin(text: str) -> set[str]:
+    from config.stock_extraction import HEAD_NOUN_NAMES, PREFIX_NAMES
+
+    assert "선진" in HEAD_NOUN_NAMES and "선진" in PREFIX_NAMES  # 실제 목록을 따른다 — 빠지면 아래가 샌다
+    match_to_code = {
+        "선진": "136490", "선진뷰티사이언스": "086710", "신흥": "004080", "나노": "187790", "신원": "009270",
+        "대주전자재료": "078600", "하림지주": "003380",
+    }
+    pattern, caseless = build_pattern(list(match_to_code))
+    ambiguous = set(match_to_code) & AMBIGUOUS_NAMES
+    return set(extract(text, pattern, match_to_code, {k: "dict" for k in match_to_code}, ambiguous, caseless))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 10-19 아침 급부상 카드에 오른 창(10-16~18)의 두 꼴 — 콜론과 쉼표 뒤라 앞 낱말 규칙(HEAD_NOUN_NAMES)이 못 본 자리
+        "구독 스트리밍 가격 인상: 선진 시장을 시작으로 신흥 시장까지 스트리밍 구독료 인상 여력 확대.",
+        "• 일본 경제산업성, 선진 원자로 개발에 NEDO 자금 투입 위한 법 개정 검토",
+        # 10-23 하루 다섯 채널에 복붙된 꼴
+        "전환 한도 1,779만주가 공모로 모두 소진돼 불가능한 상황\n\n■ 선진 해외 사례) 대부분은 전환이 자유롭고 괴리 2% 내외",
+        # 글머리표 · 화살표 · 따옴표 · 줄머리 뒤
+        "- 선진 시장은 물론 이머징 마켓에 제품 판매 확대 예상",
+        "🌐 하루 5% 등락한 날 33일…블룸버그, 韓에 ‘투자 불가’ 국가 분류\n\n→ 선진 지수 편입은 물 건너간 건가.",
+        "· 선진 및 이머징 지역을 아우르는 해외법인의 세전 순이익이 전년 동기 대비 474.1% 증가했으며",
+        "■ 주목할 뉴스\n\n- 시진핑 주석, 선진 제조업 발전 강조\n: 시진핑 주석은 16~17일 열린 '전국첨단제조업 대회'에서 선진 제조업을 계속 육성",
+        "⚠️ 선진 셀 제조 기술에 대한 수출 제한 조치",
+        "주식형 ETF 시장: 북미 +130.5억달러, 선진 글로벌 +115.9억달러, 총 +289.2억달러 순유입",
+        "★지역별 투자 아이디어\n\n① 미국 동일, RSP \n② 선진 유럽, IEUR ",
+        "확대하기 위한 '선진 원전 5GW 마스터플랜'을 공개하고 넥스트에라(NextEra), 테라파워(TerraPower)",
+        '[이데일리] 두나무 찾은 10개국 정부 당국자들…"선진 디지털자산 역량 확인"',
+        "선진 사회의 맥락도 모르고 \n개념도 없이 유학 보내려고 했냐?",
+        # 앞이 줄바꿈 없는 공백(U+00A0)이라 앞 낱말 규칙이 못 본 자리 — 뒤는 보통 공백이다
+        "기업의 가치가 시장에서 정당하게 평가받는\xa0선진 자본시장으로 도약하기 위해서는",
+    ],
+)
+def test_sunjin_before_a_spaced_word_is_not_the_stock(text):
+    assert "136490" not in _sunjin(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 뒷말이 가운뎃점 · 괄호로 이어져 뒤 자리 규칙이 못 보는 꼴 — 단서가 맡는다
+        "- (국가) 선진·신흥 양호한 수요 속 대중동 역성장 (품목) AI IT 초강세 연장",
+        "- 5~7년물 선호…장기물에도 점차 긍정적 - 美 재정위험 경계…선진·신흥국 분산 권고   [뉴욕=이데일리 성주원 특파원]",
+        "주식: 국내 7.5%(1M), 미국 28.5%(1M), 선진(미국제외) 12.0%(1M), 신흥 7.0%(1M)",
+    ],
+)
+def test_sunjin_joined_to_emerging_or_in_an_asset_table_is_not_the_stock(text):
+    assert "136490" not in _sunjin(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(유가)선진 - 반기보고서 (2026.06)\nhttp://dart.fss.or.kr/api/link.jsp?rcpNo=1",
+        "(유가)선진 - 주식등의대량보유상황보고서(일반)\n보고자:하림지주\nhttp://dart.fss.or.kr/api/link.jsp?rcpNo=1",
+        "선진(136490)\n반기보고서 (2026.06)(연결)\n\n[영업이익] 434 억원",
+        "2026.08.13 15:07:55\n기업명: 선진(시가총액: 2,504억) A136490\n보고서명: 반기보고서 (2026.06)",
+        "[실적속보]선진, 3년 중 최고 매출 달성, 영업이익은 전년동기 대비 -2.1%↓ (연결)",
+        "선진, 베트남 축산농가에 한국형 축산 운영 노하우 접목\nhttps://www.hankyung.com/article/1",
+        '"돼지고기 회사가 인도엔 왜?"…선진의 \'젖소 사료\' 승부수\nhttps://www.hankyung.com/article/1',
+        "📌기업분석\n📈대주전자재료(078600)\n📈선진(136490)\n📈메가스터디교육(215200)",
+        "🎬대주전자재료•선진•메가스터디교육, '쏠림'이 끝나는 순간: 중소형주의 시간이 시작된다 [산업 보고서]",
+        "🎖️. 선진, [AI] 배합사료와 양돈·식육을 아우르는 축산식품기업",
+        "25. 선진 136490 | 한국IR협의회 한국IR협의회 기업리서치센터(AI)",
+        "[선진 / 필수소비재]\n제목: 사업보고서 AI가 묻고 답하다: 선진(136490)",
+        "• 선진 — (AI) 배합사료와 양돈·식육을 아우르는 축산식품기업 | 한국IR협의회",
+        # 종목 분석 글의 제목 — 뒷말이 홀로 선 `분석` 이고 거기서 줄이 끝난다(전 기간 진짜 1건이 이 꼴)
+        "선진 분석\n\n📝 핵심적 본문 요약\n동사는 국내 양돈·사료 업체로, 미얀마와 베트남에서 사업을 영위한다.",
+    ],
+)
+def test_sunjin_stock_mentions_survive(text):
+    assert "136490" in _sunjin(text)
+
+
+def test_sunjin_rules_do_not_take_other_stocks_in_the_same_message():
+    # 단서와 뒤 자리 규칙은 그 이름만 거른다. 같은 글의 다른 종목은 그대로다.
+    text = "(유가)대주전자재료 - 반기보고서 (2026.06)\n\n- (국가) 선진·신흥 양호한 수요 속 대중동 역성장"
+    assert _sunjin(text) == {"078600"}
+    # 지어낸 문장 — 띄어 쓴 뒷말을 붙여 더 긴 종목명이 되면 그 종목이다(승격이 뒤 자리 규칙보다 먼저다).
+    assert _sunjin("선진 뷰티사이언스(086710) 2분기 실적") == {"086710"}
+
+
+@pytest.mark.parametrize(
+    ("text", "tail"),
+    [
+        ("선진 분석\n\n📝 핵심적 본문 요약", False),  # 제목 — 줄이 `분석` 에서 끝난다
+        ("선진 분석", False),  # 글 끝
+        ("선진 분석 \n", False),  # 줄 끝 공백
+        ("선진(136490) 분석\n", False),  # 코드 주석 뒤
+        # 아래는 지어낸 꼴이다 — 줄이 `분석` 에서 안 끝나면 예전대로 뒷말이다
+        ("선진 분석 기법을 도입", True),
+        ("선진 분석가 전망", True),
+        ("선진 분석을 통해", True),
+        ("선진 분석: 양돈 호황", True),  # 진짜에서 본 적 없는 꼴이라 넓히지 않는다
+        ("선진 시장\n", True),
+    ],
+)
+def test_prefix_context_does_not_count_a_title_ending_in_analysis_as_a_tail(text, tail):
+    from extract_telegram_stocks import prefix_context
+
+    assert prefix_context(text, len("선진")) is tail
+
+
 # ── 2026-12-11 스캔(이슈 #854): 앤트로픽 · 사노피 · 인스메드 · 토요타 · 루브릭 · 오토데스크 · 심보틱 · 애로우헤드 · 세일포인트 · 센티넬원 · 콜스 ──
 # 사례는 코퍼스의 실제 문장이다. 근거와 수치는 config/us_stock_extraction.py 의 US_NAMES · NEGATIVE_CONTEXT · NEGATIVE_BEFORE 주석.
 

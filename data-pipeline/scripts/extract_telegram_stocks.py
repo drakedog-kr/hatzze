@@ -130,6 +130,8 @@ NOT_MENTION_RES = tuple(re.compile(p) for p in NOT_MENTION_PATTERNS)
 NOT_MENTION_HINTS = tuple(sorted({m for p in NOT_MENTION_PATTERNS for m in re.findall(r"\(\?P<name>([^)|]+)\)", p)}))
 # 이름 뒤에 띄어 쓴 한글 낱말(prefix_context · config 결 ⑧). 홀로 선 `등` 은 뒷말로 안 친다 — 그 함수 주석.
 PREFIX_TAIL_RE = re.compile(r"[ \t]+(?!등(?![가-힣]))[가-힣]")
+# 뒷말이 홀로 선 `분석` 이고 거기서 줄이 끝나면 종목 분석 글의 제목이다(`선진 분석⏎`). 뒷말로 안 친다 — 그 함수 주석.
+PREFIX_TITLE_RE = re.compile(r"[ \t]+분석[ \t]*(?:\n|$)")
 
 # ── 종목 표기 자리(notation_context · config 결 ⑨) ───────────────────────────────────
 # 한 글자 이름은 이 자리에서만 인정한다. 낱말은 config 쪽 목록이 정한다(전 종목의 인정된 자리에서 센 닫힌 집합).
@@ -503,10 +505,16 @@ def prefix_context(text: str, end: int) -> bool:
     뒷말이 홀로 선 `등` 이면 꾸밈이 아니다(2026-12-20). `등` 은 앞 낱말을 늘어놓는 말이라 이름이 그 낱말을 꾸미지 않는다 —
     `현대엘리베이터, 신원 등` 은 종목을 늘어놓은 줄이다. 진짜 언급 뒤에 띄어 쓴 한글 낱말 가운데 가장 흔한 것도 이 낱말이다
     (config PREFIX_NAMES 주석의 3,950자리). `등급` · `등락` 처럼 글자가 이어지면 예전대로 뒷말로 본다.
+
+    뒷말이 홀로 선 `분석` 이고 거기서 줄이 끝나도 꾸밈이 아니다(2026-12-21). 종목 분석 글의 제목이다 — `선진 분석⏎⏎📝 핵심적 본문
+    요약⏎동사는 국내 양돈·사료 업체로`. 이름이 `분석` 을 꾸미는 자리에는 그 뒤에 낱말이 더 와서(`선진 분석 기법`) 줄이 거기서
+    안 끝난다. 그 꼴과 `분석가` · `분석을` 은 예전대로 뒷말로 본다.
     """
     annotation = CODE_ANNOTATION_RE.match(text, end)
     if annotation:
         end = annotation.end()
+    if PREFIX_TITLE_RE.match(text, end):
+        return False
     return bool(PREFIX_TAIL_RE.match(text, end))
 
 
