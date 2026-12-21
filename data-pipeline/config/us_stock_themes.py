@@ -46,6 +46,8 @@ US_THEMES: dict[str, list[str]] = {
     "AI 인프라·클라우드": [
         "ORCL", "PLTR", "CRWV", "NBIS", "SMCI", "DELL", "ANET", "VRT",
         "IREN", "WULF", "EQIX", "DLR", "IBM", "CSCO", "NOK", "NTAP", "APLD",
+        # 자빌(이슈 #875)은 AI 서버 · 데이터센터 장비를 위탁생산한다. 채널이 오라클 · 코어위브와 한 줄에 'AI 인프라 관련주'로 묶어 부른다.
+        "JBL",
         # 모덱서스(옛 모딘 · 이슈 #860)는 버티브와 같은 데이터센터 냉각이다. 삼성전자 인수가 끝나면 상장이 없어질 종목이라 뒤쪽에 둔다.
         "MOD",
         # 앤트로픽(이슈 #854)은 30일 언급 4,862건으로 이 테마 나머지를 합친 것(3,783건)보다 많다(2026-12-11). 그래도 맨 뒤에 둔다 —
@@ -92,7 +94,8 @@ US_THEMES: dict[str, list[str]] = {
     "금융": ["GS", "JPM", "MS", "BAC", "BRK", "BX", "SCHW", "MA", "AXP", "PYPL", "SOFI", "UPST", "C", "WFC"],
     # 코인 시세와 함께 움직이는 묶음. 금융과 갈라 둔 이유는 그날 오가는 얘기가
     # 실적이 아니라 코인 시세라, 섞으면 금융 테마의 순위가 코인 때문에 흔들린다.
-    "가상자산": ["COIN", "MSTR", "CRCL", "GLXY", "CLSK", "RIOT", "CIFR", "HOOD"],
+    # 트럼프 미디어(이슈 #875)는 비트코인을 들고 있는 회사라 스트래티지와 같은 자리다 — 30일 45글 중 32글이 코인 담보 대출 · 마진콜 이야기다(2026-12-21).
+    "가상자산": ["COIN", "MSTR", "CRCL", "GLXY", "CLSK", "RIOT", "CIFR", "HOOD", "DJT"],
     "소비재·유통": [
         "KO", "WMT", "COST", "SBUX", "MCD", "NKE", "CMG", "PEP", "PM",
         "DIS", "DKNG", "ORLY", "DECK", "LUV", "DHI", "PLD", "WELL",

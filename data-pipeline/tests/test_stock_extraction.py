@@ -2284,3 +2284,92 @@ def test_modexus_and_its_old_name_are_mod(us_tagger, text):
 )
 def test_other_mods_are_not_modexus(us_tagger, text):
     assert "MOD" not in us_tagger(text)
+
+
+# ── 2026-12-21 스캔(이슈 #875): 자빌 · 트럼프 미디어 ──
+# 사례는 코퍼스의 실제 문장이다(따로 적은 한 줄만 지어낸 것). 근거와 수치는 config/us_stock_extraction.py 의 US_NAMES 주석.
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '제목 : [美특징주]자빌, 상승…UBS "AI 지출 수혜주" 투자의견 상향',
+        "- 자빌(+21.0%)은 FY27 데이터센터 AI 인프라 매출 92% 증가 전망에 급등, 코어위브",
+        "오라클($ORCL), 자빌($JBL) 등 AI 인프라 관련주도 강세.",
+        "» Jabil(-10.0%)\n실적과 FY27 가이던스 모두 예상 상회하고 AI 수요 가속도 강조했지",
+        "11위: JABIL INC (2.98%)\n12위: ADVANCED MICRO DEVICES INC",
+        # 표기가 갈리는 두 꼴
+        "JBL · 제이빌 | +19.53% (09:32 ET 개장 직후)",
+        "미, 중 반도체 협력 기대와 재빌 실적, 마이크론 공급계약에 AI 관련주 반등",
+    ],
+)
+def test_jabil_spellings_are_jbl(us_tagger, text):
+    assert "JBL" in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 삼성전자 자회사 하만의 오디오 상표
+        "삼성 JBL 창립 80주년…최대 48% 할인 기획전",
+        "하만 JBL, 블루투스 스피커 ‘익스트림 5’ 출시",
+        "라이프스타일 부문: 창립 80주년을 맞이한 JBL 중심으로 포터블 스피커 판매 호조를 기록 중",
+        # 티커만 적은 시세판 줄은 놓친다 — 위 상표와 가를 수 없어 티커를 키로 안 넣었다
+        "High 3: JBL (20.99%), CIEN (13.68%), P (11.88%)",
+        # 이름 두 글자가 다른 낱말 안에 든 자리
+        "1(성분명 자빌루진 알마데노렙벡)’의",
+        "역삼동 프라자빌딩 등 보유 부동산 3곳의",
+    ],
+)
+def test_jbl_brand_and_lookalikes_are_not_jabil(us_tagger, text):
+    assert "JBL" not in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "제목 : 트럼프 미디어, 가상자산 평가손에 2억달러 적자…주가 8% 하락",
+        "트럼프 관련주는 약세를 보이며 트럼프미디어가 24.5%, 테슬라가 3.3% 하락했습니다.",
+        "트루스소셜 운영업체 '트럼프 미디어 & 테크놀로지 그룹'(DJT)은 이 서비스 이용료로 월 10만달러",
+        "» Trump Media(-8.0%)\n암호화폐 등 디지털자산 가치 하락 영향으로",
+        "TRUMP MEDIA SHAREHOLDERS APPROVE MERGER WITH NUCLEAR FUSION COMPANY",
+        # 정식 이름을 붙여 쓴 꼴
+        "98.8%\n트럼프미디어앤테크놀로지(DJT)가 핵융합",
+        "‘정보 장사’ 소송. 트럼프미디어앤드테크놀로지그룹(TMTG)는 이달 ‘트루스 API’ 서비스를 출시하고",
+    ],
+)
+def test_trump_media_spellings_are_djt(us_tagger, text):
+    assert "DJT" in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 트럼프 대통령이 글 끝에 적는 서명
+        "이 문제에 관심을 가져주셔서 감사합니다!\n\nPresident DJT",
+        '하지만 무슨 일이 있었나요? "미국을 다시 위대하게!" 대통령 DJT',
+        # 대통령 게시물의 출처로 불린 트루스소셜
+        "- 트럼프 대통령은 트루스소셜에 올린 글에서 푸틴 러시아 대통령이",
+        "트럼프는 토요일 트루스 소셜(Truth Social) 게시물에서 자신이",
+        # 지어낸 문장 — 앞에 글자가 붙으면 회사 이름이 아니다
+        "친트럼프 미디어로 꼽히는 방송사",
+    ],
+)
+def test_signature_and_truth_social_are_not_djt(us_tagger, text):
+    assert "DJT" not in us_tagger(text)
+
+
+def test_scan_875_tickers_are_not_matching_keys():
+    # JBL 은 하만의 오디오 상표이고 DJT 는 대통령의 서명이다. 트루스소셜은 게시물의 출처로 불린다.
+    from config.us_stock_extraction import US_NAMES
+
+    assert not {"JBL", "DJT", "TMTG", "트루스소셜", "트루스 소셜", "Truth Social"} & set(US_NAMES)
+
+
+def test_scan_875_themes():
+    from config.us_stock_themes import US_THEMES
+
+    assert "JBL" in US_THEMES["AI 인프라·클라우드"]
+    assert "DJT" in US_THEMES["가상자산"]
+    # 앤트로픽은 시세 이력이 짧아 맨 뒤에 둔다(US_THEMES 주석). 자빌을 그 앞에 넣었다.
+    assert US_THEMES["AI 인프라·클라우드"][-1] == "ANT"
