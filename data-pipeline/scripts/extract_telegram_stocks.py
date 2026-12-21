@@ -68,6 +68,7 @@ from config.stock_extraction import (  # noqa: E402
     JOSA,
     JOSA_HEAD,
     JOSA_TRAILING,
+    NOT_MENTION_PATTERNS,
     NOT_MENTION_PHRASES,
     NOTATION_HEADLINE_TAGS,
     NOTATION_LABELS,
@@ -123,6 +124,10 @@ CODE_ANNOTATION_RE = re.compile(r"\(\d{6}\)")
 # 태그 줄과 ⏰ 사이엔 줄바꿈이 있다(`레이, 배럴\n⏰ 2026-09-11`) — 공백을 뭉갠 표본으로 재고
 # 한 줄로 짜면 하나도 안 걸린다(2026-09-15 에 그렇게 한 번 헛돌았다).
 NEWSBOT_TAG_RE = re.compile(r"📰 \[[^\]\n]*\][^⏰]{0,300}⏰")
+# 꼴로 가리는 자리(config.NOT_MENTION_PATTERNS 주석 — 원화 환산 `(한화 8조 원대)` · `한화로 약 4조원`). `name` 묶음(이름
+# 자리)만 가린다(mask_patterns). 꼴마다 이름 글자가 들어 있어, 그 글자가 없는 글은 정규식을 돌리지 않는다(NOT_MENTION_HINTS).
+NOT_MENTION_RES = tuple(re.compile(p) for p in NOT_MENTION_PATTERNS)
+NOT_MENTION_HINTS = tuple(sorted({m for p in NOT_MENTION_PATTERNS for m in re.findall(r"\(\?P<name>([^)|]+)\)", p)}))
 # 이름 뒤에 띄어 쓴 한글 낱말(prefix_context · config 결 ⑧). 홀로 선 `등` 은 뒷말로 안 친다 — 그 함수 주석.
 PREFIX_TAIL_RE = re.compile(r"[ \t]+(?!등(?![가-힣]))[가-힣]")
 
@@ -611,6 +616,10 @@ def group_house_context(prev: str, nxt: str, after: str, line_before: str) -> bo
         return True
     if prev and prev in "(（[［" and re.match(r"[ \t]+[가-힣]{3}\s*[)）\]］]", after):
         return True
+    # "<오늘 개장전 꼭 알아야 할 5가지_12/21 Bloomberg> 한화 임혜윤" — 홑화살괄호 제목을 닫은 뒤 이름과 애널리스트 이름만
+    # 남은 줄 끝(2026-12-21 이슈 #877). 여는 괄호가 같은 줄에 있어야 한다 — 인용 줄 머리의 `>` 는 제목이 아니다.
+    if re.search(r"[<〈][^<>〈〉\n]*[>〉][ \t]*$", line_before) and re.match(r"[ \t]+[가-힣]{3}[ \t]*(?:\n|$)", after):
+        return True
     return False
 
 
@@ -683,6 +692,17 @@ def speaker_context(text: str, start: int, end: int) -> bool:
     return False
 
 
+def mask_patterns(text: str) -> str:
+    """config.NOT_MENTION_PATTERNS 에 맞는 자리의 이름만 가린다(길이는 그대로 — 좌표와 경계 판정이 안 흐트러진다)."""
+    spans = [m.span("name") for rx in NOT_MENTION_RES for m in rx.finditer(text)]
+    if not spans:
+        return text
+    chars = list(text)
+    for a, b in spans:
+        chars[a:b] = MASK_CHAR * (b - a)
+    return "".join(chars)
+
+
 def extract(
     text: str, pattern, match_to_code, method, ambiguous, caseless, positions: dict | None = None,
     house: dict[str, str] | None = None,
@@ -704,6 +724,8 @@ def extract(
     text = NEWSBOT_TAG_RE.sub(lambda m: MASK_CHAR * len(m.group(0)), text)
     for phrase in NOT_MENTION_PHRASES:
         text = text.replace(phrase, MASK_CHAR * len(phrase))
+    if any(h in text for h in NOT_MENTION_HINTS):
+        text = mask_patterns(text)
 
     # 미국 티커와 글자가 같은 이름(STX·GS)은 **메시지 전체**를 보고 가른다.
     # 자리로는 못 가른다 — 이 코퍼스는 국내 종목에도 달러를 붙이고($NAVER),

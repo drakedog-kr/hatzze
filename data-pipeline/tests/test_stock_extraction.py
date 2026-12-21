@@ -2373,3 +2373,108 @@ def test_scan_875_themes():
     assert "DJT" in US_THEMES["가상자산"]
     # 앤트로픽은 시세 이력이 짧아 맨 뒤에 둔다(US_THEMES 주석). 자빌을 그 앞에 넣었다.
     assert US_THEMES["AI 인프라·클라우드"][-1] == "ANT"
+
+
+# ── 2026-12-21: 한화(000880) ← 제목 뒤 증권사 표기 `<…> 한화 임혜윤` · 원화 환산 `(한화 8조 원대)`(이슈 #877) ─────────
+# 사례는 전 기간 한화 태그 2,005건의 실제 문장이다(지어낸 문장은 그렇게 적었다). 근거와 수치는 config/stock_extraction.py 의
+# HOUSE_GROUP_NAMES · NOT_MENTION_PATTERNS 주석.
+
+HANWHA_DICT = {"한화": "000880", "한화오션": "042660", "DB": "012030", "HD현대": "267250", "LG": "003550", "SK": "034730"}
+
+
+def _hanwha(text: str) -> set[str]:
+    from config.stock_extraction import HOUSE_GROUP_NAMES
+
+    assert {"한화", "DB"} <= HOUSE_GROUP_NAMES  # 실제 목록을 따른다 — 빠지면 아래가 샌다
+    match_to_code = dict(HANWHA_DICT)
+    pattern, caseless = build_pattern(list(match_to_code))
+    ambiguous = set(match_to_code) & AMBIGUOUS_NAMES
+    return set(extract(text, pattern, match_to_code, {k: "dict" for k in match_to_code}, ambiguous, caseless))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 12-21 저녁 급부상 1위 한화의 창에 든 글 — 한 줄 요약에 이 글의 첫 꼭지가 섞여 나갔다
+        "<오늘 개장전 꼭 알아야 할 5가지_12/21 Bloomberg> 한화 임혜윤\n\n① 美 상원 대중국 AI칩 수출통제 강화 법안 통과\n- 미국 상원이",
+        # 같은 채널의 옛 제목 꼴(07-19~08-19)
+        "<오늘 개장전 꼭 알아야할 5가지_7/20 Bloomberg> 한화 임혜윤\n\n1) 미국 반도체주 약세장?\n반도체 주식은 AI에 대한 수요에 힘입어",
+        # 글이 그 줄에서 끝나도 같다(지어낸 문장)
+        "<오늘 개장전 꼭 알아야 할 5가지_12/22 Bloomberg> 한화 임혜윤",
+    ],
+)
+def test_hanwha_after_a_closed_title_with_an_analyst_name_is_the_brokerage(text):
+    assert "000880" not in _hanwha(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 여는 괄호 + 원화 금액
+        "트레이더트레이터(TraderTraitor) 그룹이 바이낸스 해킹으로 60억 달러 이상(한화 8조 원대)을 탈취했으며, 국내 금융권 37개사 연쇄 해킹으로",
+        "발언한 뒤 비트코인 가격이 다시 8만달러(한화 약1억1038만원) 아래로 떨어졌다.",
+        "신규 해외 브랜드 1000개를 도입하고 관련 매출 100억 위안(한화 2조 1010억 원)을 달성한다는 목표를 제시",
+        "당사 사업 금액은 TWD 7,399,970,156과 EUR 13,774,980 (한화 3,585억원, VAT 포함) 입니다.",
+        # `한화로` + 환산
+        "엔비디아가 전력 인프라 개발업체 랜시엄에 최대 30억 달러, 한화로 약 4조2천억원을 투자한다고 보도했다.",
+        "회계상 손실이 2천780억크로네(약 297억달러·39조원)에 달했다고 발표했다. 한화로 환산하면 약 39조원 수준이다.",
+        "NBIM의 운용자산의 시가총액은 약 22조6천억크로네로 한화로 따지면 약 3천500조원에 달한다.",
+        "계약 금액은 최대 32억2천300만 달러로, 한화로 하면 약 4조4천165억 원이다.",
+        "베트남 로또 52억 한국인 당첨\n\n한화로 52억원.\n\n대한민국은 ?",
+        # 기준 · 환산
+        "누적 순매도 규모는 5,471억7,138만 원(한화 기준)이었음.",
+        "판매 가격 : 64,000위안\n한화 환산 : 약 1,300만원\n\n현지 중국인 후기 영상인데 굉장히 반응 좋음",
+    ],
+)
+def test_hanwha_as_korean_won_is_not_the_stock(text):
+    assert "000880" not in _hanwha(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 뒤에 숫자가 와도 회사다 — 목표주가 · 투자 금액 · 수주 금액
+        "목표주가: LG 140,000원, HD현대 280,000원, 한화 185,000원, LS 452,000원, CJ 166,000원",
+        "* SK 7조·한화 5조·LG 4.5조…'분위기 심상치 않다' 비상",
+        "한화 3.2조 잭팟…美 LNG선 10척 통째로 따냈다\nhttps://www.sedaily.com/article/1",
+        "▶️ 한화 330만弗 쏟아부을 때… HD현대 美 대관비는 ‘無’",
+        "· 한국알콜 43억\n   · 한화 250억\n   · 고스트스튜디오 (기간 만료)",
+        # 뒤가 세 글자 낱말 + 줄 끝이어도 제목을 닫은 자리가 아니면 회사다
+        "▶️ 트럼프 행정부, 美 군함 2척 韓 건조 길 열어… 현지 거점 쥔 한화 시험대\n\nhttps://buly.kr/8eoQzXZ",
+        # 인용 줄 머리의 `>` 는 제목을 닫은 것이 아니다(지어낸 문장)
+        "> 한화 급등세\n이유가 뭔가요",
+        # 12-21 창의 진짜 언급
+        "4. 미국 조선업 부흥\n\n한화\n필리조선소 확장에 50억 달러 투자.",
+        "✅ 한화, 필리조선소에 50억 달러 투자",
+        "[핀칸티에리, 美 해군상륙함 주도권…한화 추가 수주 '불발']",
+        # 가리는 것은 그 자리뿐이다 — 같은 글의 회사 언급은 산다(지어낸 문장)
+        "한화는 필리조선소 확장에 50억 달러(한화 7조원)를 투자한다고 밝혔다.",
+        # `한화로` 뒤가 환산이 아니면 회사다(지어낸 문장)
+        "오스탈 최대주주가 한화로 바뀐다",
+    ],
+)
+def test_hanwha_the_company_survives(text):
+    assert "000880" in _hanwha(text)
+
+
+def test_issue_877_mask_keeps_length_and_other_names():
+    from extract_telegram_stocks import MASK_CHAR, mask_patterns
+
+    text = "한화오션은 60억 달러(한화 8조 원대) 규모 수주를 공시했다."
+    masked = mask_patterns(text)
+    assert len(masked) == len(text)
+    assert masked.count(MASK_CHAR) == 2 and masked.startswith("한화오션은")
+    # 꼴에 안 맞는 글은 그대로 돌려준다
+    assert mask_patterns("한화 185,000원") == "한화 185,000원"
+    # 같은 글의 다른 종목은 그대로다(지어낸 문장)
+    assert _hanwha(text) == {"042660"}
+
+
+def test_no_homonym_cue_is_hidden_by_a_mask_pattern():
+    # 꼴 가림도 구절 가림처럼 단서보다 먼저 지운다 — 단서가 가려지면 영영 안 걸린다(위 test 와 같은 까닭).
+    from config.stock_extraction import HOMONYM_CUES
+    from extract_telegram_stocks import mask_patterns
+
+    for name, cues in HOMONYM_CUES.items():
+        for cue in cues:
+            assert mask_patterns(cue) == cue, (name, cue)
