@@ -11,6 +11,10 @@ telegram_messages 를 **조회수 순 상위 200건** 받아 점수로 다시 �
 정렬에 **본문까지 실어 나른 것**이 원인이라, 지금은 줄 세우기와 본문 받기를 나눴다
 (pick_top 주석의 실측 참고).
 
+⚠️ **조회수 순 200건을 고르는 일도 DB 에 맡기지 않는다**(2026-12-25). 그 질의는 '오늘' 창
+(2026-10-08)에 이어 7일 창에서도 `57014` 로 죽었다(2026-12-24 · 12-25 저녁). 가장 넓은 창을
+시각 순으로 한 번 읽어 세 창의 후보를 여기서 고른다(load_pool 주석의 실측 참고).
+
 ⚠️ **미장 전용 글은 뺀다.** 미국 종목만 붙은 글은 미장 카더라의 트렌딩 카드가 이미
 싣는다. 국내 종목이 하나라도 붙어 있으면 빼지 않는다 — 'SK하이닉스 · 마이크론' 같은
 글은 국장 이야기이기도 하다(2026-08-26 실측: 30일 창 36건 중 미국 태그가 11건이었고
@@ -191,62 +195,89 @@ def us_only_keys(db, rows: list[dict]) -> set[tuple[str, int]]:
     return us - kr
 
 
-def pick_top(db, start: datetime, whole_window: bool = False) -> tuple[list[dict], int]:
+# 줄 세울 때 받는 열. 본문은 없다 — 점수가 조회·공유·댓글만 쓴다(pick_top 주석).
+RANK_COLS = "id,channel_handle,message_id,views,forwards,replies,posted_at"
+
+
+def load_pool(db, since: datetime) -> list[dict]:
+    """`since` 이후에 올라온 본문 있는 글 전부(RANK_COLS 만). 세 창이 이 한 번 읽은 것을 나눠 쓴다.
+
+    창이 서로 안에 들어 있어(오늘 ⊂ 7일 ⊂ 30일) 가장 넓은 창을 한 번만 읽으면 된다.
+    `(posted_at, id)` 키셋(load_window_keyset)이라 쪽마다 창의 한 토막만 읽는다 — 한 쪽의
+    비용이 표 크기와 무관하고, 전체 비용은 30일 동안 올라온 글 수에만 묶인다.
+
+    ⛔ **조회수 순 상위 200건을 DB 에 맡기지 않는다.** 예전 질의는 이랬다.
+
+        where posted_at >= :창시작 and text is not null
+        order by views desc nulls last limit 200
+
+    플래너는 조회수 인덱스(migration_026)를 위에서부터 걸으며 행마다 힙에서 posted_at 을
+    확인하고, 창 안의 글을 200건 만나면 멈춘다. **걷는 길이는 '표 전체에서 조회수가 창의
+    200번째 이상인 글의 수'다.** 창 밖의 조회수 높은 옛 글은 표에 계속 쌓이는데 창의
+    200번째 조회수는 제자리라, 기록이 쌓이는 만큼 길어진다. 창 안 글의 조회수가 낮은 주
+    (연말)에는 더 길어진다. 걷는 행은 표 곳곳에 흩어져 있어 버퍼가 식어 있으면 행마다
+    디스크를 한 번씩 읽는다.
+
+    실측(2026-12-25 저녁, 표 83.3만 행 · 본문 있는 글 기준):
+
+        창      창 안 글    200번째 조회수   걸어야 하는 글
+        오늘        771         1,107        273,298
+        3일      10,078         8,682         28,066
+        7일      21,602        13,860         13,626
+        14일     51,112        17,859          5,815
+        30일    117,008        24,337          1,806
+
+    - '오늘' 창은 2026-10-08 저녁에 이 질의로 죽어(run 37750316790 · 표 41.9만 행) 그때부터
+      창을 통째로 읽었다. 7일 창은 2026-12-24 · 12-25 저녁에 죽었다(run 51542791708 ·
+      51753027917). 식은 상태에서 그대로 던지니 8.08초(57014) → 6.54초 → 0.08초였고, 30일 창을
+      한 번 읽고 난 8분 뒤에는 다시 2.44초였다 — 한 번 따뜻해진 것이 오래가지 않는다.
+    - 아침 · 저녁을 가리지 않는다. 11-21~12-25 실행 70회에서 7일 창 구간('오늘' 줄에서 7일
+      줄까지)이 11월 말 5~7초 → 12월 중순 12~19초로 올랐고, 12-24 · 12-25 아침도 18.0초 ·
+      14.8초였다.
+    - 본문을 같이 실어 나르면 더 일찍 죽는다(2026-08-12 저녁, pick_top 주석).
+
+    새 방식(같은 때, 로컬에서): 30일 창 117,008행 · 118쪽 · 쪽 중앙 0.18초 · 쪽 최악 0.97초 ·
+    합 26.3초. 여기서 고른 200건은 DB 가 고른 것과 같다 — 14일 · 30일 창은 한 건도 다르지
+    않았고, 7일 창은 200번째와 조회수가 같은 글(13,860) 두 건만 서로 달랐다.
+    """
+    return load_window_keyset(
+        db, "telegram_messages", RANK_COLS, since.isoformat(), narrow=lambda q: q.not_.is_("text", "null")
+    )
+
+
+def in_window(rows: list[dict], start: datetime) -> list[dict]:
+    """posted_at 이 start 이후인 행. calculate_us_trending.in_window 와 같은 규칙이다.
+
+    ⚠️ **문자열로 견주지 않는다.** DB 는 posted_at 을 UTC('+00:00')로 주는데 '오늘' 창의
+    start 는 KST('+09:00')다. 글자로 견주면 00~09시 KST 글이 통째로 빠진다.
+    """
+    return [m for m in rows if datetime.fromisoformat(m["posted_at"]) >= start]
+
+
+def top_by_views(rows: list[dict]) -> list[dict]:
+    """조회수 많은 순 CANDIDATES 건 — DB 의 `order by views desc nulls last limit 200` 과 같은 순서."""
+    return sorted(rows, key=lambda m: (m.get("views") is None, -(m.get("views") or 0)))[:CANDIDATES]
+
+
+def pick_top(db, pool: list[dict], start: datetime) -> tuple[list[dict], int]:
     """창 안에서 점수 상위 STORE_N 건과, 그 앞에서 뺀 미장 전용 글의 수.
 
-    후보는 조회수 순 CANDIDATES 건에서 고른다. `whole_window` 면 그 후보를 DB 에 맡기지 않고
-    창 안 행을 전부 받아 여기서 자른다('오늘' 창 전용 — 아래 ⛔ 문단).
+    후보는 `pool`(load_pool 이 읽어 둔 재료) 중 창 안의 글을 조회수 순으로 CANDIDATES 건 자른 것이다.
+    조회수 순과 점수 순이 달라서 후보를 넉넉히 잡는다.
 
     ⚠️ **줄 세울 때는 본문을 받지 않는다.** 점수(score)가 조회·공유·댓글만 쓰므로 본문은
-    정렬에 아무 쓸모가 없는데, 같이 실으면 DB 가 **본문을 품은 넓은 행 수만 건을 정렬**
-    하게 된다. 2026-08-12 저녁 실행에서 이 질의가 `57014`(statement timeout)로 죽어
-    그날 트렌딩 카드가 갱신되지 않았다.
+    정렬에 아무 쓸모가 없는데, 같이 실으면 **본문을 품은 넓은 행 수만 건**을 나르게 된다.
+    2026-08-12 저녁 실행에서 본문까지 실은 조회수 순 질의가 `57014`(statement timeout)로
+    죽어 그날 트렌딩 카드가 갱신되지 않았다.
 
     실측(2026-08-13, 창 3일 · 표 156,180행):
         본문 포함  콜드 1.99초 · 웜 0.08초
         본문 제외  콜드 0.05초 · 웜 0.04초   ← 40배
 
-    ⭐ **'오늘' 창이 제일 위험하다.** 창이 좁을수록 안전할 것 같지만 반대다 — `views desc`
-    로 훑다가 창 안에 드는 200건을 만날 때까지 더 멀리 걸어야 한다. 옛 판을 오늘 다시
-    돌려 보니 '오늘' 창에서 **또 57014 로 죽었고**(같은 자리 재현), 다음 회차가 3.37초,
-    그다음이 0.20초였다. 새 판은 같은 자리에서 1.01초 → 0.28초다.
-    ⚠️ 그래서 **웜 값만 보면 새 판이 더 느려 보인다**(본문을 따로 받는 왕복이 붙는다).
-    천장은 statement 하나에 걸리지 총 소요에 걸리지 않는다 — 볼 값은 콜드 최악값이다.
-
-    본문은 아래에서 후보 id 로 따로 받는다. 받는 대상이 같으니 결과는 같다 —
-    필터(`text is not null`)·정렬(`views desc`)·후보 수가 그대로이기 때문이다.
-
-    ⛔ **'오늘' 창은 줄 세우기를 DB 에 맡기지 않는다**(2026-10-08). 본문을 뺀 뒤에도 그
-    질의는 플래너가 views 인덱스(migration_026)를 걷는 계획을 고를 수 있고, 오늘 글은 아직
-    조회수가 낮아 인덱스 끝자락에 몰려 있으니 200건을 채우려면 표를 거의 다 걷는다. 표가
-    41.9만 행이 된 2026-10-08 저녁 실행이 이 자리에서 다시 57014 로 죽었다(run 37750316790).
-    같은 날 실측: 콜드 6.86초 → 웜 0.46·0.12·0.11초. 7일·30일 창은 같은 때 0.41초·0.06초다
-    — 창 안에 조회수 높은 글이 많아 금방 200건을 채운다.
-
-    그래서 '오늘' 창만 창 안 행을 `(posted_at, id)` 키셋으로 전부 받아(load_window_keyset)
-    여기서 조회수 순으로 자른다. 창이 하루치라 행 수가 묶여 있다 — 같은 날 4,456행 5쪽,
-    쪽 최악 0.11초·총 0.41초였고, 고른 200건은 DB 가 고른 것과 한 건도 다르지 않았다
-    (하루·3일 창으로 넓혀도 같았다).
+    본문은 아래에서 후보 id 로 따로 받는다(fetch_texts). 천장은 statement 하나에 걸리지
+    총 소요에 걸리지 않는다 — 볼 값은 콜드 최악값이다.
     """
-    cols = "id,channel_handle,message_id,views,forwards,replies,posted_at"
-    if whole_window:
-        rows = load_window_keyset(
-            db, "telegram_messages", cols, start.isoformat(), narrow=lambda q: q.not_.is_("text", "null")
-        )
-        # DB 의 `views desc nulls last` 와 같은 순서.
-        rows.sort(key=lambda m: (m.get("views") is None, -(m.get("views") or 0)))
-        rows = rows[:CANDIDATES]
-    else:
-        rows = (
-            db.table("telegram_messages")
-            .select(cols)
-            .gte("posted_at", start.isoformat())
-            .not_.is_("text", "null")
-            .order("views", desc=True, nullsfirst=False)
-            .limit(CANDIDATES)
-            .execute()
-            .data
-        ) or []
+    rows = top_by_views(in_window(pool, start))
     # 미장 전용 글은 **본문을 받기 전에** 뺀다 — 어차피 안 실을 것의 본문까지 나를
     # 이유가 없다.
     drop = us_only_keys(db, rows)
@@ -318,9 +349,15 @@ def main() -> None:
     today = today_kst().isoformat()
     payload: list[dict] = []
 
-    for key, days in WINDOWS:
-        start = window_start(days)
-        top, dropped = pick_top(db, start, whole_window=days is None)
+    starts = {key: window_start(days) for key, days in WINDOWS}
+    # 세 창이 서로 안에 들어 있어 가장 넓은 창을 한 번만 읽는다(load_pool 주석).
+    since = min(starts.values())
+    pool = load_pool(db, since)
+    print(f"[트렌딩] 재료 {len(pool):,}건 (창 시작 {since.isoformat()})")
+
+    for key, _days in WINDOWS:
+        start = starts[key]
+        top, dropped = pick_top(db, pool, start)
         tags = stock_tags(db, top)
         for rank, m in enumerate(top, 1):
             payload.append(
