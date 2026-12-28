@@ -2486,6 +2486,69 @@ def test_scan_875_themes():
     assert US_THEMES["AI 인프라·클라우드"][-1] == "ANT"
 
 
+# ── 2026-12-28 스캔(이슈 #882): 바이오젠을 받고 무디스는 뺐다 ──
+# 사례는 코퍼스의 실제 문장이다. 근거와 수치는 config/us_stock_extraction.py 의 머리말 · US_NAMES · SCAN_IGNORE 주석.
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "제목 : [美특징주]바이오젠, 호실적·연간 이익 전망치 상향에 주가 강세 *이데일리FX*",
+        "가상자산 관련주는 급락한 반면, 루푸스 치료제 임상 3상을 충족한 바이오젠(+18.71%)은 급등했습니다.",
+        "에자이와 바이오젠이 공동개발한 알츠하이머병 신약 ‘레켐비SC' 가 중국 규제당국으로부터도 승인을 받았습니다.",
+        "비자(NYS:V), 마스터카드(NYS:MA), 바이오젠(NAS:BIIB) 등 9개 종목이 포함된다.",
+        "올해 적용영역을 넓혀가며 GSK, 바이오젠(Biogen), 노바티스(Novartis)를 포함한 글로벌 회사 4곳과 계약을 체결했습니다.",
+        # 한글 없이 영문으로만 적은 꼴
+        "▶ Biogen, Leqembi 글로벌 매출 $184mn. +15% YoY 증가 (+1.76%)",
+        "-BIOGEN (+18.71%)\n-PALO ALTO NETWORKS INC (+14.17%)",
+    ],
+)
+def test_biogen_spellings_are_biib(us_tagger, text):
+    assert "BIIB" in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # 국내 상장사 원바이오젠(307280) · 인바이오젠(101140) — 앞 글자 경계에서 빠진다
+        "(코스닥)원바이오젠 - 현금ㆍ현물배당결정",
+        "[실적속보]인바이오젠, 올해 2Q 매출액 15.1억(-18%) 영업이익 -9.2억(적자지속) (개별)",
+        # 이름이 다른 회사 이름 안에 든 자리
+        "네리드로네이트는 이탈리아 아비오젠 파마(Abiogen Pharma S.p.A.)가 개발한 차별화된 비스",
+        "유통·뷰티: Giant Biogene(02367), Focus Technology",
+        # 티커만 적은 줄은 놓친다 — 티커는 키로 안 넣었다(config 머리말의 bare 토큰 원칙). 약 번호(BIIB080)도 티커가 아니다
+        "High 3: BIIB (18.71%), FFIV (18.14%), PANW (14.17%)",
+        "디라너센(BIIB080)은 타우 ASO 기전으로, 잇단 타우 약물의 실패 속에서",
+    ],
+)
+def test_biogen_lookalikes_and_bare_ticker_are_not_biib(us_tagger, text):
+    assert "BIIB" not in us_tagger(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[미국 특징주] 무디스, GM 신용등급 전망 '긍정적'으로 상향",
+        "무디스 마크 잔디, 2028년경 AI가 일자리 증가를 저해할 수 있다고 경고 (AI could be taking away job growth by 2028, said Moody’s Mark Zandi)",
+        '무디스·한신평 "신용등급, 반도체 등 상향 우위…고금리 등에 업종별 격차"',
+    ],
+)
+def test_moodys_the_rating_agency_is_not_a_stock_mention(us_tagger, text):
+    assert "MCO" not in us_tagger(text)
+
+
+def test_scan_882_dictionary_and_themes():
+    from config.us_stock_extraction import RESEARCH_HOUSES, SCAN_IGNORE, US_NAMES
+    from config.us_stock_themes import US_THEMES
+
+    assert US_NAMES["바이오젠"] == "BIIB" and US_NAMES["Biogen"] == "BIIB"
+    assert "BIIB" not in US_NAMES  # 티커는 키가 아니다
+    # 무디스는 등급을 매기는 쪽이라 사전에도 은행 화자 목록에도 없다. 무시 목록에 이유를 적어 둬야 다음 주에 다시 안 올라온다.
+    assert "MCO" in SCAN_IGNORE
+    assert "MCO" not in set(US_NAMES.values()) and "MCO" not in RESEARCH_HOUSES
+    assert "BIIB" in US_THEMES["바이오·헬스케어"]
+
+
 # ── 2026-12-21: 한화(000880) ← 제목 뒤 증권사 표기 `<…> 한화 임혜윤` · 원화 환산 `(한화 8조 원대)`(이슈 #877) ─────────
 # 사례는 전 기간 한화 태그 2,005건의 실제 문장이다(지어낸 문장은 그렇게 적었다). 근거와 수치는 config/stock_extraction.py 의
 # HOUSE_GROUP_NAMES · NOT_MENTION_PATTERNS 주석.

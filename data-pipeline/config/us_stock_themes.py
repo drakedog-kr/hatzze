@@ -90,6 +90,8 @@ US_THEMES: dict[str, list[str]] = {
         "LLY", "MRNA", "NVO", "MRK", "PFE", "ABBV", "AZN", "NVS",
         "JNJ", "UNH", "ISRG", "MDGL", "CVS", "CAH", "AMGN", "MDT", "EVMN", "ABT", "IMVT",
         "SNY", "INSM", "ARWR",
+        # 바이오젠(이슈 #882). 스물셋째라 남의 MDD 바스켓(자기를 빼고 앞에서 열) 밖이다.
+        "BIIB",
     ],
     "금융": ["GS", "JPM", "MS", "BAC", "BRK", "BX", "SCHW", "MA", "AXP", "PYPL", "SOFI", "UPST", "C", "WFC"],
     # 코인 시세와 함께 움직이는 묶음. 금융과 갈라 둔 이유는 그날 오가는 얘기가
