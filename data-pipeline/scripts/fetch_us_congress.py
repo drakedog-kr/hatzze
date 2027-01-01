@@ -44,6 +44,20 @@ DB 에 있는 문서번호를 건너뛰면 5~8분이 몇 초가 된다. 임원·
 
 curl 로 http=000 이 연달아 났다. 재시도와 사이 쉼이 필수다.
 
+## ⚠️ 해가 바뀌는 날 — 새해 색인은 첫 신고가 올라와야 생긴다(2027-01-01, 이슈 #884)
+
+색인은 **접수한 해** 단위다(2026FD 의 PTR 539건은 접수일이 전부 2026년이다). 그래서 1월 1일에는
+`{새해}FD.ZIP` 이 아직 없어 404 가 난다. 예전엔 올해 색인 하나만 읽어서 그날 스텝이 죽었고,
+살아 있었더라도 작년 말에 접수돼 늦게 올라온 신고를 놓쳤을 것이다(기준선은 '최근 접수일 − 7일'인데
+읽는 색인은 올해 것뿐이었다).
+
+- 기준선이 작년에 걸쳐 있는 동안은 **작년 색인과 올해 색인을 같이 읽는다**(`years_to_read`).
+  올해 접수분이 쌓여 기준선이 올해로 넘어오면 올해 것만 읽는다.
+- 그 기간에 올해 색인이 404 면 '아직 안 열렸다'로 보고 작년 것만 읽고 성공한다. **1월 14일까지만**
+  봐준다(`NEW_YEAR_GRACE_DAYS`) — 그 뒤에도 없으면 주소가 바뀐 것이니 실패시켜 알림이 열리게 한다.
+- 작년 색인이 404 이거나, 올해 접수분을 이미 받은 뒤의 404 이거나, `--year` 로 집은 해의 404 는 그대로 실패다.
+- 본문 PDF 주소의 연도도 **그 줄이 나온 색인의 해**다(`ptr-pdfs/{연}/`).
+
 실행:
     cd data-pipeline && source .venv/bin/activate
     python scripts/fetch_us_congress.py --dry-run     # 측정만
@@ -60,6 +74,7 @@ import io
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -81,6 +96,15 @@ TXN_RE = re.compile(
 # 담을 자산유형. ST 는 주식이다. 나머지(국채 GS · 펀드 · 부동산 …)는 이 화면의 재료가 아니다.
 KEEP_ASSET = {"ST"}
 
+# 증분 기준선 = 최근 접수일 − 이 날수. 늦게 올라오는 신고를 놓치지 않으려고 되돌아본다.
+LOOKBACK_DAYS = 7
+# 새해 색인이 아직 없는 것(404)을 봐주는 기간 — 1월 이 날까지. 머리말 '해가 바뀌는 날'.
+NEW_YEAR_GRACE_DAYS = 14
+
+
+class IndexMissing(Exception):
+    """그 해 색인 ZIP 이 서버에 없다(HTTP 404). 못 받은 것(끊김 · 시간 초과)과 가른다."""
+
 
 def fetch(url: str, tries: int = 4, timeout: int = 45) -> bytes | None:
     for i in range(tries):
@@ -93,10 +117,72 @@ def fetch(url: str, tries: int = 4, timeout: int = 45) -> bytes | None:
     return None
 
 
+def fetch_index_zip(year: int, tries: int = 4) -> bytes:
+    """그 해 색인 ZIP. 없으면(404) IndexMissing, 그 밖에 못 받으면 SystemExit.
+
+    ⚠️ `fetch` 는 무엇이 잘못됐는지 버리고 None 만 준다. 색인은 '없다'와 '못 받았다'를 갈라야 해서 따로 둔다 —
+       404 는 다시 물어도 같으니 재시도하지 않는다.
+    """
+    url = f"https://disclosures-clerk.house.gov/public_disc/financial-pdfs/{year}FD.ZIP"
+    for i in range(tries):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=90).read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise IndexMissing(year) from None
+        except Exception:
+            pass
+        if i < tries - 1:
+            time.sleep(1.5 * (i + 1))
+    raise SystemExit(f"하원 색인 ZIP 을 못 받았다({year}년)")
+
+
+def cutoff_of(newest_filed: str | None) -> str | None:
+    """증분 기준선(ISO 날짜). DB 에 접수일이 하나도 없으면 None — 전부 읽는다."""
+    if not newest_filed:
+        return None
+    return (dt.date.fromisoformat(newest_filed) - dt.timedelta(days=LOOKBACK_DAYS)).isoformat()
+
+
+def years_to_read(today: dt.date, newest_filed: str | None) -> list[int]:
+    """읽을 색인의 해. 기준선이 작년에 걸쳐 있으면 작년 색인을 앞에 둔다(머리말 '해가 바뀌는 날').
+
+    두 해까지만 본다 — 기준선이 그보다 오래됐으면(수집이 한 해 넘게 멈췄던 것) `--year` 로 손으로 메운다.
+    """
+    cutoff = cutoff_of(newest_filed)
+    if cutoff and int(cutoff[:4]) < today.year:
+        return [today.year - 1, today.year]
+    return [today.year]
+
+
+def new_year_grace(today: dt.date) -> bool:
+    return today.month == 1 and today.day <= NEW_YEAR_GRACE_DAYS
+
+
+def read_indexes(years: list[int], today: dt.date, *, explicit: bool, reader=None) -> list[dict]:
+    """해마다 색인을 읽어 합친다. 새해 색인이 아직 없는 경우만 건너뛰고, 나머지 404 는 실패시킨다.
+
+    건너뛰는 조건은 넷이 다 맞을 때다: `--year` 로 집은 해가 아니고 · 올해 색인이고 · 작년 색인을 이번에 같이 읽는
+    중이고(작년 것이 앞에 있어 이미 받아진 뒤다 — 서버와 주소 체계는 멀쩡하다는 증거) · 1월 NEW_YEAR_GRACE_DAYS 일 안.
+    """
+    reader = reader or index_rows
+    rows: list[dict] = []
+    for y in years:
+        try:
+            got = reader(y)
+        except IndexMissing:
+            if not explicit and y == today.year and len(years) > 1 and new_year_grace(today):
+                print(f"{y}년 색인이 아직 없다(404) — 새해 첫 신고가 올라오면 생긴다. {y - 1}년 색인만 읽는다.")
+                continue
+            raise SystemExit(f"하원 색인 ZIP 이 없다(404 · {y}년)") from None
+        scanned = sum(1 for r in got if len(r["doc_id"]) != 8)
+        print(f"{y}년 PTR {len(got)}건 · 전자제출 {len(got) - scanned}건 · 스캔 {scanned}건(건너뜀)")
+        rows += got
+    return rows
+
+
 def index_rows(year: int) -> list[dict]:
-    raw = fetch(f"https://disclosures-clerk.house.gov/public_disc/financial-pdfs/{year}FD.ZIP", timeout=90)
-    if not raw:
-        raise SystemExit("하원 색인 ZIP 을 못 받았다")
+    raw = fetch_index_zip(year)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         name = next(n for n in z.namelist() if n.endswith(".txt"))
         text = z.read(name).decode("latin-1")
@@ -111,6 +197,8 @@ def index_rows(year: int) -> list[dict]:
             {
                 "last": p[1], "first": p[2], "state_dst": p[5],
                 "filed": p[7], "doc_id": p[8],
+                # 본문 PDF 가 놓인 폴더의 해. 두 해 색인을 같이 읽는 동안은 줄마다 다르다.
+                "year": year,
             }
         )
     return out
@@ -174,7 +262,7 @@ def to_iso(mdy: str | None) -> str | None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--year", type=int, default=dt.date.today().year)
+    ap.add_argument("--year", type=int, default=None, help="이 해 색인만 읽는다(생략하면 올해 · 해가 바뀐 직후엔 작년도 같이)")
     ap.add_argument("--limit", type=int, default=None, help="최근 N건만(생략하면 그 해 전부)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--full", action="store_true", help="이미 읽은 공시도 다시 읽는다(주 1회 권장)")
@@ -186,11 +274,15 @@ def main() -> None:
     #    규모로 내세우므로, 신고한 사람은 전부 담고 카더라와의 겹침은 화면에서 가른다.
     #    ⚠️ us_congress_trade.ticker 의 us_stocks 외래키를 뗐다(migration_049).
 
-    rows = index_rows(args.year)
+    # 읽을 해는 DB 의 최근 접수일로 정한다(머리말 '해가 바뀌는 날'). 그래서 전수 모드에서도 먼저 읽는다.
+    stored = load_all(db, "us_congress_trade", "doc_id,filed_date", order_by="doc_id")
+    newest = max((str(r["filed_date"]) for r in stored if r["filed_date"]), default=None)
+    today = dt.date.today()
+    years = [args.year] if args.year else years_to_read(today, newest)
+
+    rows = read_indexes(years, today, explicit=args.year is not None)
     rows.sort(key=lambda r: tuple(reversed(r["filed"].split("/"))))
-    scanned = [r for r in rows if len(r["doc_id"]) != 8]
     electronic = [r for r in rows if len(r["doc_id"]) == 8]
-    print(f"{args.year}년 PTR {len(rows)}건 · 전자제출 {len(rows) - len(scanned)}건 · 스캔 {len(scanned)}건(건너뜀)")
 
     # ── 증분 ──────────────────────────────────────────────────────────
     # ⭐ 색인은 **연도 단위**라 돌 때마다 317건이 다 나온다. 그런데 하루에 새로 올라오는
@@ -200,18 +292,13 @@ def main() -> None:
     # ⚠️ 정정본은 새 문서번호로 올라오므로 이 방식으로도 잡힌다. 그래도 무언가 어긋났을
     #   때를 대비해 **주 1회는 --full 로 전수**를 돌리는 것을 권한다.
     if not args.full:
-        stored = load_all(db, "us_congress_trade", "doc_id,filed_date", order_by="doc_id")
         known = {str(r["doc_id"]) for r in stored}
         # ⚠️⚠️ **문서번호만으로는 부족하다.** 주식 거래가 없는 공시(채권·펀드만 신고한
         #      것)는 담을 행이 없어 DB 에 안 남고, 그래서 **매번 다시 읽힌다.** 실측으로
         #      317건 중 105건을 다시 읽었고 그중 94건이 이 경우였다(46초).
         #      그래서 **접수일 기준선**을 하나 더 둔다 — 이미 훑은 날짜대는 통째로 건너뛴다.
         #      기준선에서 7일을 빼는 건 늦게 올라오는 것을 놓치지 않기 위해서다.
-        newest = max((str(r["filed_date"]) for r in stored if r["filed_date"]), default=None)
-        cutoff = None
-        if newest:
-            d = dt.date.fromisoformat(newest) - dt.timedelta(days=7)
-            cutoff = d.isoformat()
+        cutoff = cutoff_of(newest)
         before = len(electronic)
         electronic = [
             r
@@ -235,7 +322,7 @@ def main() -> None:
     out: list[dict] = []
     stats = {"read": 0, "scan": 0, "no_stock": 0, "txn": 0, "asset_skip": 0}
     for n, r in enumerate(electronic, 1):
-        url = f"https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/{args.year}/{r['doc_id']}.pdf"
+        url = f"https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/{r['year']}/{r['doc_id']}.pdf"
         blob = fetch(url)
         time.sleep(SLEEP)
         if not blob:
