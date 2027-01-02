@@ -1,4 +1,4 @@
-"""29개 지표의 현재값을 기준선과 비교해 과열도 스코어를 계산하고 daily_score/indicator_values에 저장.
+"""28개 지표의 현재값을 기준선과 비교해 과열도 스코어를 계산하고 daily_score/indicator_values에 저장.
 
 기준선(threshold)은 이제 전부 리서치/논리 기반의 고정값이다
 (config/indicator_thresholds.py의 INDICATOR_THRESHOLDS). 원래는 과거 데이터의
@@ -83,7 +83,7 @@ from config.indicator_thresholds import (  # noqa: E402
     INDICATOR_THRESHOLDS,
     NEGATIVE_CURRENT_CLAMP_SLUGS,
 )
-from config.indicator_weights import INDICATOR_WEIGHTS  # noqa: E402
+from config.indicator_weights import INDICATOR_WEIGHTS, RETIRED_WITHOUT_COLLECTOR  # noqa: E402
 
 # 실물–증시 괴리 = "실물 경제와 증시 중 누가 더 강한가"(양방향 게이지). 두 축을 각자
 # '역대 백분위'(0~100, 자기 역사에서 어느 지점만큼 강한가)로 만들어 공정하게 비교한다.
@@ -205,6 +205,27 @@ def get_indicator(client, slug: str) -> tuple[str, str, float]:
         print(f"[동기화] '{slug}' weight {db_weight:g} → {weight:g} (코드 기준)")
 
     return row["id"], row["name"], weight
+
+
+def hide_retired(client) -> list[str]:
+    """수집기가 돌지 않는 내린 지표의 공개를 내린다(config.indicator_weights.RETIRED_WITHOUT_COLLECTOR).
+
+    화면의 개수 · 구간 목록과 오늘의 요약 재료가 indicators.is_public 을 본다. 내린 지표는 보통 수집기가 그 칸을 내리는데,
+    원천이 막힌 지표는 수집기를 돌릴 수가 없어 여기서 내린다. 이미 내려가 있으면 아무것도 쓰지 않는다. 반환: 이번에 내린 slug.
+    """
+    if not RETIRED_WITHOUT_COLLECTOR:
+        return []
+    rows = (
+        client.table("indicators").select("id,slug,is_public").in_("slug", list(RETIRED_WITHOUT_COLLECTOR)).execute().data
+        or []
+    )
+    hidden = []
+    for row in rows:
+        if row.get("is_public"):
+            client.table("indicators").update({"is_public": False}).eq("id", row["id"]).execute()
+            print(f"[동기화] '{row['slug']}' is_public True → False (내린 지표)")
+            hidden.append(row["slug"])
+    return hidden
 
 
 def get_latest_value(client, indicator_id: str) -> tuple[str, float, dict]:
@@ -432,6 +453,7 @@ def stage_for_score(score: float) -> str:
 
 def main() -> None:
     client = get_client()
+    hide_retired(client)
 
     results = []
     for slug in INDICATOR_ORDER:

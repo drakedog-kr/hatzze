@@ -23,7 +23,7 @@ on:
   #         게이트가 그걸 못박는다(발사를 08:00 앞으로 당겨도 지표는 그 전에 못 돈다).
   #       · 지수 종가(야후)를 담는 건 오후 실행뿐이라 **16:00 KST 보다 앞당기지 말 것.**
   #         정규장 마감 15:30 에 여유 30분을 더한 값이다(2026-07-28 실측).
-  #       · 디시 표본은 실행 직전 두 시간이라 발사 시각을 옮기면 눈금이 흔들린다.
+  #       · (디시 감성은 2027-01-02 내렸다. 되살리면 — 표본이 실행 직전 두 시간이라 발사 시각을 옮기면 눈금이 흔들린다.)
   workflow_dispatch:
     # ⚠️ 예전엔 `send_telegram` 불리언 하나였는데 그게 **B 마감 리포트에만** 걸려 있었다.
     #    A 어제 브리핑은 조건이 예약 크론에만 묶여 있어 수동으로는 보낼 방법이 아예 없었고,
@@ -41,7 +41,7 @@ on:
           - evening
       # ⭐ 어느 슬롯인지. **`broadcast` 로는 못 가른다** — 주말에는 아침·저녁이 둘 다
       #    'none' 이라 같은 값이 온다(lib/cron-schedule.ts 의 isKstWeekday 참고).
-      #    지금은 한 스텝(디시 감성)만 이걸 보지만, 슬롯을 가려야 하는 스텝이 늘면 같이 쓴다.
+      #    처음엔 디시 감성 스텝 하나가 봤고(2027-01-02 내림), 지금은 뉴스 감성 · 국장 미리보기 등 슬롯을 가리는 스텝이 모두 본다.
       # ⚠️ 기본값을 evening 으로 둔다. 손으로 돌릴 때 morning 을 고르지 않으면 그날 값을
       #    쓰는 쪽으로 도는 게 안전하다 — 반대로 두면 손으로 돌린 저녁 실행이 그날 값을 건너뛴다.
       slot:
@@ -126,7 +126,7 @@ jobs:
   #
   #   1. 일곱 집계가 전량 삭제 후 삽입이라 같은 표를 동시에 쓰면 뒤엉킨다.
   #   2. 디시 표본은 '실행 직전 두 시간'이라, 늦게 돈 쪽이 눈금 밖 시간대의 값으로
-  #      방금 받은 값을 덮어쓴다(눈금은 17:45~20:00 표본 기준으로 재보정돼 있다).
+  #      방금 받은 값을 덮어쓴다(눈금은 17:45~20:00 표본 기준으로 재보정돼 있다). — 디시 감성은 2027-01-02 내려 지금은 해당 없다.
   #   3. 발송 조건을 양쪽이 다 만족해 같은 리포트가 두 번 나간다.
   #
   # ⚠️ **판단 기준은 '오늘 돌았나'가 아니라 '이 슬롯의 본 발화 뒤에 돌았나'다.** 아침에
@@ -143,7 +143,7 @@ jobs:
   #    일을 한다.** 실제로 08-28 에 아침 발화(21:30Z)가 8시간 2분 늦은 05:31Z 에
   #    도착했다. 그대로 뒀으면 (1) 아침 브리핑이 오후 4시에, 그것도 그날 이미 나간
   #    글과 같은 내용으로 한 번 더 나가고 (2) 디시 표본이 실행 직전 두 시간이라
-  #    눈금(17:45~20:00) 밖의 값이 저장되고 (3) 조금만 더 늦었으면 저녁 예약과
+  #    눈금(17:45~20:00) 밖의 값이 저장되고(디시 감성은 2027-01-02 내림) (3) 조금만 더 늦었으면 저녁 예약과
   #    겹쳐 같은 표를 동시에 썼다.
   #
   #    상한은 **자기 발화 기준 120분**이다. 실측이 근거다 — 08-22~08-26 정상 열한
@@ -368,7 +368,7 @@ jobs:
   # ⭐ 기대(최근 여섯 번 실측으로 셈): 내부자 8.5~9.5분 + 배당 22.8~27.4분이 잡 전체에서 빠지고
   #    krx_master 가 앞에 1~2분 붙는다. 카더라·지표·저녁 발송은 내부자만큼(약 8분) 당겨진다.
   # ⛔ 미장 사슬·지표 블록은 아직 update 에 둔다. 둘 다 떼면 더 빨라지지만 막는 게 셋 있다.
-  #    디시 표본이 '실행 직전 두 시간'이라 지표를 앞당기면 표본 시간대가 바뀐다(눈금이 흔들린다).
+  #    디시 표본이 '실행 직전 두 시간'이라 지표를 앞당기면 표본 시간대가 바뀐다(눈금이 흔들린다 — 디시 감성은 2027-01-02 내려 이 하나는 풀렸다).
   #    저녁 발송이 카더라와 지표를 함께 읽는다. LLM 스텝이 동시에 돌면 구독 한도에 걸릴 수 있다.
   # ⚠️ 모든 잡이 게이트를 본다. 게이트가 막으면 전부 건너뛰고, 게이트 잡이 죽어도(출력이 비어도)
   #    전부 돈다. update 잡에 있던 '열려야 한다' 규칙을 그대로 옮겼다.
@@ -1244,21 +1244,9 @@ jobs:
         continue-on-error: true
         run: python data-pipeline/scripts/fetch_naver_lifestyle_trend.py
 
-      # ⛔ **저녁 슬롯에서만 돈다**(2026-09-07). 아침에도 돌리면 같은 제목 표본을 하루 두 번
-      #    분류하는데, `indicator_values` 는 날짜당 한 칸이라 **아침 결과는 저녁이 덮어쓴다.**
-      #    반나절 쓰이고 사라지는 분류에 LLM 비용의 절반이 나가고 있었다(실측 월 $18 중 $9).
-      #
-      # ⭐ 비용만의 문제가 아니다. 이 지표의 눈금은 **저녁 표본에 맞춰 보정**돼 있는데 아침
-      #    표본은 모집단이 다르다(같은 날 순감성이 아침 −6.52pt · 저녁 −18.61pt 로 12pt 벌어진
-      #    적이 있다). 아침에 다른 모집단의 값을 그 눈금에 넣어 보여 주고 있었던 셈이다.
-      #
-      # ⚠️ 아침 점수가 이 지표를 잃지 않는다. `calculate_score.get_latest_value` 가 날짜를
-      #    내림차순으로 집어 **어제 저녁 값**을 쓴다 — 눈금과 같은 모집단이라 오히려 맞다.
-      - name: Fetch DCInside stock gallery sentiment
-        id: dcinside
-        continue-on-error: true
-        if: github.event.inputs.slot != 'morning'
-        run: python data-pipeline/scripts/fetch_dcinside_stock.py
+      # 디시 감성 스텝(fetch_dcinside_stock.py)은 2027-01-02 뺐다. 2026-12-30 저녁부터 원천이 브라우저가 아닌 요청 전부에 봇 확인
+      # 화면(403)을 내서 글 목록을 못 받는다 — 그 화면을 넘어가는 길은 쓰지 않는다(이슈 #885 · 스크립트 머리말). 지표도 점수 · 화면에서
+      # 내렸다. 되살릴 자리는 data-pipeline/config/indicator_thresholds.py 의 dcinside_post_count 줄 주석에 있다.
 
       - name: Fetch KOSPI trading value surge
         id: kospi_volume
@@ -1275,12 +1263,13 @@ jobs:
         continue-on-error: true
         run: python data-pipeline/scripts/fetch_put_call_ratio.py
 
-      # ⛔ 디시 감성과 같은 이유로 **저녁 슬롯에서만 돈다**(2026-09-07). 여기도 날짜당 한 칸이라
-      #    아침 결과는 저녁이 덮어쓴다.
+      # ⛔ **저녁 슬롯에서만 돈다**(2026-09-07). `indicator_values` 는 날짜당 한 칸이라 아침 결과는 저녁이 덮어쓴다.
       #
-      # ⭐ 규모는 디시보다 훨씬 작다 — 아침엔 그날 기사가 아직 안 쌓여 318건뿐이고 저녁이
-      #    1,718건이다(2026-09-04 실측. 09-03 은 313 대 1,414 로 같은 모양). 아끼는 돈은 월 $0.8.
-      #    돈보다 **표본이 다섯 배 차이 나는데 같은 눈금에 넣던 것**을 없애는 쪽이 크다.
+      # ⭐ 아침엔 그날 기사가 아직 안 쌓여 318건뿐이고 저녁이 1,718건이다(2026-09-04 실측. 09-03 은 313 대 1,414 로
+      #    같은 모양). 아끼는 돈은 월 $0.8. 돈보다 **표본이 다섯 배 차이 나는데 같은 눈금에 넣던 것**을 없애는 쪽이 크다.
+      #
+      # ⚠️ 아침 점수가 이 지표를 잃지 않는다. `calculate_score.get_latest_value` 가 날짜를 내림차순으로 집어
+      #    **어제 저녁 값**을 쓴다 — 눈금과 같은 모집단이라 오히려 맞다.
       - name: Fetch news headline sentiment
         id: news_sentiment
         continue-on-error: true
@@ -1467,8 +1456,8 @@ jobs:
         env:
           BESTSELLER_MISSING_DAYS: ${{ steps.bestseller_missing.outputs.days }}
         run: |
-          names=("fetch_kr_overnight.py" "fetch_kospi_high_gap.py" "fetch_buffett_index.py" "fetch_consumer_sentiment.py" "fetch_business_outlook.py" "fetch_turnover_concentration.py" "fetch_naver_trend.py" "fetch_naver_luxury_car_trend.py" "fetch_naver_lifestyle_trend.py" "fetch_dcinside_stock.py" "fetch_kospi_volume.py" "fetch_vkospi.py" "fetch_put_call_ratio.py" "fetch_news_sentiment.py" "fetch_gold_ratio.py" "fetch_kosdaq_ratio.py" "fetch_usdkrw_volatility.py" "fetch_leverage_etf_volume.py" "fetch_leverage_inverse.py" "fetch_bestseller_ratio.py" "fetch_youtube_finance_search.py" "fetch_youtube_shorts.py" "fetch_asia_relative_strength.py" "fetch_upbit_speculation.py" "fetch_github_trading_repos.py" "fetch_brokerage_app_rank.py" "fetch_foreign_sell_at_high.py" "fetch_limit_up_breadth.py" "fetch_investor_deposit.py" "fetch_credit_loan.py" "fetch_market_actions.py" "calculate_score.py" "check_freshness.py" "fetch_kr_overnight.py (아침)")
-          outcomes=("${{ steps.kr_overnight.outcome }}" "${{ steps.kospi_high_gap.outcome }}" "${{ steps.buffett_index.outcome }}" "${{ steps.consumer_sentiment.outcome }}" "${{ steps.business_outlook.outcome }}" "${{ steps.turnover_concentration.outcome }}" "${{ steps.naver_trend.outcome }}" "${{ steps.naver_luxury_car_trend.outcome }}" "${{ steps.naver_lifestyle_trend.outcome }}" "${{ steps.dcinside.outcome }}" "${{ steps.kospi_volume.outcome }}" "${{ steps.vkospi.outcome }}" "${{ steps.put_call_ratio.outcome }}" "${{ steps.news_sentiment.outcome }}" "${{ steps.gold_ratio.outcome }}" "${{ steps.kosdaq_ratio.outcome }}" "${{ steps.usdkrw_volatility.outcome }}" "${{ steps.leverage_etf.outcome }}" "${{ steps.leverage_inverse.outcome }}" "${{ steps.bestseller_ratio.outcome }}" "${{ steps.youtube_finance_search.outcome }}" "${{ steps.youtube_shorts.outcome }}" "${{ steps.asia_relative_strength.outcome }}" "${{ steps.upbit_speculation.outcome }}" "${{ steps.github_trading_repos.outcome }}" "${{ steps.brokerage_app_rank.outcome }}" "${{ steps.foreign_sell_at_high.outcome }}" "${{ steps.limit_up_breadth.outcome }}" "${{ steps.investor_deposit.outcome }}" "${{ steps.credit_loan.outcome }}" "${{ steps.market_actions.outcome }}" "${{ steps.calculate_score.outcome }}" "${{ steps.check_freshness.outcome }}" "${{ steps.kr_overnight_am.outcome }}")
+          names=("fetch_kr_overnight.py" "fetch_kospi_high_gap.py" "fetch_buffett_index.py" "fetch_consumer_sentiment.py" "fetch_business_outlook.py" "fetch_turnover_concentration.py" "fetch_naver_trend.py" "fetch_naver_luxury_car_trend.py" "fetch_naver_lifestyle_trend.py" "fetch_kospi_volume.py" "fetch_vkospi.py" "fetch_put_call_ratio.py" "fetch_news_sentiment.py" "fetch_gold_ratio.py" "fetch_kosdaq_ratio.py" "fetch_usdkrw_volatility.py" "fetch_leverage_etf_volume.py" "fetch_leverage_inverse.py" "fetch_bestseller_ratio.py" "fetch_youtube_finance_search.py" "fetch_youtube_shorts.py" "fetch_asia_relative_strength.py" "fetch_upbit_speculation.py" "fetch_github_trading_repos.py" "fetch_brokerage_app_rank.py" "fetch_foreign_sell_at_high.py" "fetch_limit_up_breadth.py" "fetch_investor_deposit.py" "fetch_credit_loan.py" "fetch_market_actions.py" "calculate_score.py" "check_freshness.py" "fetch_kr_overnight.py (아침)")
+          outcomes=("${{ steps.kr_overnight.outcome }}" "${{ steps.kospi_high_gap.outcome }}" "${{ steps.buffett_index.outcome }}" "${{ steps.consumer_sentiment.outcome }}" "${{ steps.business_outlook.outcome }}" "${{ steps.turnover_concentration.outcome }}" "${{ steps.naver_trend.outcome }}" "${{ steps.naver_luxury_car_trend.outcome }}" "${{ steps.naver_lifestyle_trend.outcome }}" "${{ steps.kospi_volume.outcome }}" "${{ steps.vkospi.outcome }}" "${{ steps.put_call_ratio.outcome }}" "${{ steps.news_sentiment.outcome }}" "${{ steps.gold_ratio.outcome }}" "${{ steps.kosdaq_ratio.outcome }}" "${{ steps.usdkrw_volatility.outcome }}" "${{ steps.leverage_etf.outcome }}" "${{ steps.leverage_inverse.outcome }}" "${{ steps.bestseller_ratio.outcome }}" "${{ steps.youtube_finance_search.outcome }}" "${{ steps.youtube_shorts.outcome }}" "${{ steps.asia_relative_strength.outcome }}" "${{ steps.upbit_speculation.outcome }}" "${{ steps.github_trading_repos.outcome }}" "${{ steps.brokerage_app_rank.outcome }}" "${{ steps.foreign_sell_at_high.outcome }}" "${{ steps.limit_up_breadth.outcome }}" "${{ steps.investor_deposit.outcome }}" "${{ steps.credit_loan.outcome }}" "${{ steps.market_actions.outcome }}" "${{ steps.calculate_score.outcome }}" "${{ steps.check_freshness.outcome }}" "${{ steps.kr_overnight_am.outcome }}")
 
           {
             echo "## Daily update summary"
@@ -1491,7 +1480,7 @@ jobs:
                 pairs+=("$script=success")
                 ;;
               skipped)
-                # 'skipped'는 실패가 아니다. 저녁에만 도는 스텝(디시 · 뉴스 감성 · 개장 전 지금 값)을 아침에
+                # 'skipped'는 실패가 아니다. 저녁에만 도는 스텝(뉴스 감성 · 개장 전 지금 값)을 아침에
                 # **일부러** 건너뛴 것이다. 이걸 실패로 세면 매일 아침 알림 이슈가 열린다. 판정에도 안 넘긴다.
                 echo "| $script | skipped (예정된 건너뜀) |" >> "$GITHUB_STEP_SUMMARY"
                 ;;
