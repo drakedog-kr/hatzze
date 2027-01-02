@@ -1160,6 +1160,11 @@ html[data-sidebar="icon"] .hz-sidebar .hz-side-search { justify-content: center;
 .v2-bf .hz-area > svg { position: absolute; inset: 0; height: 100% !important; }
 /* 여윳돈 칸의 지표 이름 — 칸이 251px 이 되는 1,280 에서 '오마카세·파인다이닝 웨이팅 검색 지수'가 말줄임으로 잘렸다. 두 줄로 감는다. */
 .v2-bf .hz-subspend-name { white-space: normal !important; overflow: visible !important; word-break: keep-all; line-height: 1.35; }
+/* 지표 제보 칸 — 칸 가운데 링크 한 줄(아이콘 + 이름). 감성 판 끝 칸이다(2026-10-08 걷었다가 2027-01-02 감성 카드가 11장이 돼 되살림). */
+.v2-bf .hz-report-cell { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 14px; text-decoration: none; color: var(--t-ink2); }
+.v2-bf .hz-report-cell:hover { background: var(--t-tint); color: var(--t-down); }
+.v2-bf .hz-report-cell .ms { font-size: 18px; }
+.v2-bf .hz-report-cell strong { font-size: 13px; font-weight: 600; }
 /* 거래대금 쏠림도 범례 — 1,280 · 1,366 에선 두 열이면 이름 칸 45px 라 'SK하이닉스'가 잘렸다. 한 열로. */
 @container kd (min-width: 1000px) and (max-width: 1139px) {
   /* 한 열이면 여섯 줄(160px)이 둘째 줄 키를 39px 키워 이웃 셋이 비었다(2026-10-13 점검) — 세 열에 값은 이름 아래 둘째 줄로. */

@@ -227,7 +227,7 @@ type NavItem = {
 
 function buildNav(themeNav: boolean): NavItem[] {
   return [
-  { href: "/", label: "시장 브리핑", icon: "monitoring", sub: "지표 28개로 잰 오늘의 시장 온도" },
+  { href: "/", label: "시장 브리핑", icon: "monitoring", sub: "지표 27개로 잰 오늘의 시장 온도" },
   // ETF 자금 흐름(/etf) — '오늘 시장' 묶음에서 국장 미리보기 아래(2026-10-15 자리 바꿈). 메뉴 차례는 이 배열이 아니라 NAV_GROUPS 가 정한다.
   // ⛔ 여는 것은 `app/screen-flags.ts` 의 ETF_PUBLIC 한 줄이다. 안 연 동안은 개발 서버에서만 선다(ETF_NAV) — 배포엔 예고 줄도 없다.
   ...(ETF_NAV ? [{ href: ETF_PAGE.href, label: ETF_PAGE.label, icon: ETF_PAGE.icon, sub: ETF_PAGE.sub }] : []),

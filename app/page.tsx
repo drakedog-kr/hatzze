@@ -3,7 +3,7 @@ import { formatKstUpdate } from "@/lib/format";
 import { pageRefreshedAt } from "@/lib/refreshed-at";
 import { assertLoaded, isLoadFailed } from "@/lib/load-state";
 import type { IndicatorCategory } from "@/lib/data";
-import { stageForScore } from "./ui";
+import { Icon, stageForScore } from "./ui";
 import { pick, GenericCard } from "./home/parts";
 import { ANCHOR_ALIAS, BAND_LABELS, CARD_NAME, DIST_FILL } from "./home/Hero";
 import type { BandItem } from "./home/Hero";
@@ -28,7 +28,7 @@ import { loadSpotlight, type SpotChip } from "./home/spotlight-data";
  *
  * ⚠️ 카드 수와 지표 수는 다르다(감성은 명품·오마카세가 한 장이다). 모듈 머리의 수(nMarket · nSocial)와 초고온 수는 **카드 수**다 —
  *    지표 수로 세던 때 머리는 '감성 지표 12개'인데 카드는 열한 장이었다(2026-10-08 운영자 지적). 햇쩨 지수 머리의 '지표 N개'도 카드 수다(아래 bandTotal) —
- *    점수 계산(calculate_score.py)은 지표 29개를 쓰지만 화면은 카드 28장을 센다.
+ *    점수 계산(calculate_score.py)은 지표 28개를 쓰지만 화면은 카드 27장을 센다(2027-01-02 디씨 주갤 감성 지수를 내리기 전엔 29 · 28).
  */
 // ── 페이지 ────────────────────────────────────────────────────────
 // 목업에서 명시적으로 배치·결합·순서가 정해진 slug들. 이 목록에 없는
@@ -40,11 +40,16 @@ const LAID_OUT = new Set([
   // 내린 지표 — 공개가 꺼지기 전(fetch_usdkrw_volatility 가 is_public 을 내리기 전)에도 판 끝에 덧붙지 않게 둔다.
   "usdkrw_volatility",
   "foreign_sell_at_high", "put_call_ratio", "limit_up_breadth", "investor_deposit", "credit_loan_growth",
-  "naver_search_trend", "dcinside_post_count", "news_sentiment", "bestseller_finance_ratio",
+  "naver_search_trend", "news_sentiment", "bestseller_finance_ratio",
   "youtube_finance_search_views", "luxury_consumption_index", "fine_dining_search_index",
   "upbit_speculation_index", "github_trading_bot_repos", "brokerage_app_rank",
   "small_business_crisis_index", "business_outlook", "youtube_stock_shorts",
 ]);
+
+// 내린 지표 가운데 **수집기가 돌지 않아 DB 의 공개(is_public)가 바로 안 내려가는 것.** calculate_score 가 다음 실행에서 내리지만
+// (config/indicator_weights.py RETIRED_WITHOUT_COLLECTOR), 그 전에도 개수 · 구간 목록 · 판 끝에 나오지 않게 여기서 먼저 뺀다.
+// 2027-01-02 디씨 주갤 감성 지수 — 원천이 봇 확인 화면 뒤로 들어가 못 받는다(이슈 #885).
+const RETIRED = new Set(["dcinside_post_count"]);
 
 const FALLBACK_ICONS: Record<string, IconName> = {
   시장: "insights",
@@ -52,7 +57,7 @@ const FALLBACK_ICONS: Record<string, IconName> = {
 };
 
 export default async function Home() {
-  const [dailyScore, indicators, rawTopGaps, rawKospiPath, rawScoreTrend, spotlight, rawIndexes, refreshedAt] = await Promise.all([
+  const [dailyScore, allIndicators, rawTopGaps, rawKospiPath, rawScoreTrend, spotlight, rawIndexes, refreshedAt] = await Promise.all([
     getLatestDailyScore(),
     getPublicIndicators(),
     getTopStockHighGaps(3),
@@ -83,13 +88,14 @@ export default async function Home() {
   const kospiPathFailed = isLoadFailed(rawKospiPath);
   const kospiPath = kospiPathFailed ? [] : rawKospiPath;
 
+  const indicators = allIndicators.filter((i) => !RETIRED.has(i.slug));
   const bySlug = new Map(indicators.map((i) => [i.slug, i]));
   const p = (slug: string) => pick(bySlug.get(slug));
 
   const extra = (cat: IndicatorCategory) =>
     indicators.filter((i) => i.category === cat && !LAID_OUT.has(i.slug));
 
-  // 히어로 '지표 분포' — **카드**(28장)를 네 구간으로 센다. 과열도가 아직 없는 지표는 빼므로 햇쩨 지수 머리의 '지표 N개'도 이 합이다.
+  // 히어로 '지표 분포' — **카드**(27장)를 네 구간으로 센다. 과열도가 아직 없는 지표는 빼므로 햇쩨 지수 머리의 '지표 N개'도 이 합이다.
   // 지표 둘이 한 장인 카드(ANCHOR_ALIAS · 명품 + 오마카세)는 한 줄로 세고, 둘 중 더 뜨거운 쪽의 구간에 선다 — 카드의 초고온 표시(둘 중
   // 하나라도 초고온)와 같은 규칙이다. 지표로 세던 때 모듈 머리는 16 + 11 인데 이 머리는 28 이었다(2026-10-08 운영자 지적).
   // 카드의 구간 판정(overheatColor)·초고온 배지(isHit)와 **같은 값**을 쓴다: capped(0~100)
@@ -243,15 +249,17 @@ export default async function Home() {
                     v2 행 구성(4열, 칸 합계 12): [검색량·뉴스·디씨·코인] [여윳돈·실물괴리·유튜브·베스트셀러]
                                                 [베스트셀러·봇레포·증권앱·기업 전망] → 2026-10-08 주식 쇼츠가 유튜브 옆에 들어와
                                                 [여윳돈·실물괴리·유튜브·쇼츠] [베스트셀러·봇레포·증권앱·기업 전망] · 제보 칸은 걷었다(10-08)
-                    2026-10-06 기업 체감 경기가 들어오며 제보 칸이 두 칸에서 한 칸이 됐다. */}
+                    2026-10-06 기업 체감 경기가 들어오며 제보 칸이 두 칸에서 한 칸이 됐다.
+                    2027-01-02 디씨 주갤 감성 지수를 내렸다(원천이 봇 확인 화면 뒤로 들어가 못 받는다 · 이슈 #885). 11장이 돼 끝 칸에 제보 칸이 돌아왔다:
+                                                [검색량·뉴스·코인·여윳돈] [유튜브·쇼츠·실물괴리·베스트셀러] [봇레포·증권앱·기업 전망·제보]
+                    유튜브와 쇼츠가 2열 폭에서도 한 줄에 서게 실물괴리를 그 뒤로 옮겼다(한 칸씩 당기기만 하면 둘이 6 · 7번째라 줄이 갈린다). */}
                 <CardTrend v={p("naver_search_trend")} icon="search" />
                 <CardSentiment v={p("news_sentiment")} icon="newspaper" countNoun="뉴스" />
-                <CardSentiment v={p("dcinside_post_count")} icon="forum" countNoun="글" />
                 <CardUpbit v={p("upbit_speculation_index")} />
                 <CardSpending luxury={p("luxury_consumption_index")} dining={p("fine_dining_search_index")} />
-                <CardDivergence v={p("small_business_crisis_index")} />
                 <CardYoutube v={p("youtube_finance_search_views")} />
                 <CardYoutube v={p("youtube_stock_shorts")} />
+                <CardDivergence v={p("small_business_crisis_index")} />
                 <CardTrend v={p("bestseller_finance_ratio")} icon="menu_book" />
                 <CardTrend v={p("github_trading_bot_repos")} icon="terminal" />
                 <CardBrokerage v={p("brokerage_app_rank")} />
@@ -259,6 +267,20 @@ export default async function Home() {
                 {extra("감성").map((i) => (
                   <GenericCard key={i.id} v={pick(i)} icon={FALLBACK_ICONS["감성"]} />
                 ))}
+                {/* 끝 줄을 채우는 칸 — 감성 카드 11장 + 이 칸으로 4열 · 2열이 꽉 찬다. 2026-10-08 에 12장이 차서 걷었던 칸을
+                    2027-01-02 한 장이 빠져 되살렸다. 꼴은 v2.css .hz-report-cell(칸 가운데 링크 한 줄). 지표가 늘거나 줄면 끝 줄을 다시 셀 것. */}
+                <a
+                  className="hz-report-cell"
+                  href="https://forms.gle/P4wzp2DkP2wyTPWP9"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-ga="cta_click"
+                  data-ga-cta="report_indicator"
+                  data-ga-surface="sentiment_grid"
+                >
+                  <Icon name="add_circle" />
+                  <strong>새로운 지표 제보하기</strong>
+                </a>
               </div>
             </Module>
     </div>

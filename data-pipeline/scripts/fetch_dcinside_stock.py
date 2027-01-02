@@ -1,5 +1,15 @@
 """디시인사이드 한국/미국 주식 마이너 갤러리의 최근 게시글 제목으로 커뮤니티 감성 지수를 계산해 Supabase에 upsert.
 
+## ⛔ 2027-01-02 점수·화면에서 내렸다 — 워크플로가 이 스크립트를 부르지 않는다(이슈 #885)
+
+2026-12-30 저녁 실행부터 `gall.dcinside.com/mgallery/board/lists/` 가 브라우저가 아닌 요청 전부에 봇 확인 화면을 낸다
+(HTTP 403 · 응답 머리 `cf-mitigated: challenge` · 본문 제목 "Just a moment..."). 러너(미국)에서도 국내 IP 에서도 같고,
+12-30 · 12-31 · 01-01 저녁 실행이 모두 첫 쪽에서 죽었다. robots.txt 는 그대로 허용이지만 **그 화면을 넘어가는 길(브라우저 흉내 ·
+우회 주소)은 쓰지 않는다.** 그래서 지표를 점수(config/indicator_weights · indicator_thresholds) · 화면(app/page.tsx) ·
+워크플로(daily-update.yml)에서 내렸고, 공개는 calculate_score 가 내린다(RETIRED_WITHOUT_COLLECTOR). 쌓인 값은 그대로 둔다
+(173일 · 2026-07-09~12-29). 이 파일은 원천이 다시 열리면 되살리려고 남긴다 — 되살릴 자리는 indicator_thresholds.py 의 그 줄 주석에.
+아래는 내리기 전의 설명이다.
+
 **표본은 "오늘 하루치"가 아니라 "실행 직전 최신 N건"이다.** 갤러리마다 30페이지
 (SAMPLE_PAGES)까지만 긁고 멈추므로 매 실행 2,987건 안팎으로 고정된다. 이건 사고가
 아니라 지금 설계의 실제 동작이고, 아래 "표본의 정체"에 적은 이유로 그대로 둔다.
@@ -124,6 +134,9 @@ INDICATOR_META = {
     "category": "감성",
     "description_beginner": "낙관만 쏟아지면 개인 심리가 과열됐다는 신호입니다",
     "unit": "pt",
+    # 2027-01-02 점수·화면에서 내렸다(머리말). 손으로 돌려도 공개가 되살아나지 않게 여기서도 내린다 —
+    # **is_public 을 안 내리면 화면의 지표 개수와 오늘의 요약 재료에 다시 잡힌다.**
+    "is_public": False,
 }
 
 

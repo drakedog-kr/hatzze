@@ -126,7 +126,12 @@ INDICATOR_THRESHOLDS = {
     #   17~34pt 외삽한 것이라 '평범한 장'의 절대 수준은 아직 추정이다. 코스피가 전고점
     #   −15% 안쪽으로 올라온 날이 30일쯤 쌓이면 그 구간 실측으로 floor 를 다시 볼 것.
     #   그때까지 이 눈금이 틀렸다면 방향은 '너무 뜨겁게 읽힌다' 쪽이다(초고온이 잦아진다).
-    "dcinside_post_count": {"kind": "fixed", "threshold": 10.0, "floor": -30.0},
+    # dcinside_post_count 는 2027-01-02 점수·화면에서 내렸다(이슈 #885). 2026-12-30 저녁부터 gall.dcinside.com 이 브라우저가 아닌
+    # 요청 전부에 봇 확인 화면(HTTP 403)을 내서 글 목록을 못 받는다 — 그 화면을 넘어가는 길은 쓰지 않는다. 수집 스텝도 워크플로에서
+    # 뺐다(환율 변동성 · 코스닥 상대강도는 수집이 계속 돌지만 이쪽은 돌릴 수가 없다). 지금까지 쌓인 173일(2026-07-09~12-29)은 그대로 둔다.
+    # 되돌리려면 이 줄 · indicator_weights(가중치와 RETIRED_WITHOUT_COLLECTOR) · fetch_dcinside_stock 의 is_public ·
+    # daily-update.yml 의 스텝 · app/page.tsx 의 RETIRED 와 카드를 되살린다. 위 눈금 설명은 그때 쓰려고 남긴다.
+    # "dcinside_post_count": {"kind": "fixed", "threshold": 10.0, "floor": -30.0},
     # kospi_volume_surge: 절대 거래대금이 아니라 "30일 평균 대비 %"(details.surge_pct)로 판단.
     # 2026-07-23 재보정: 옛 눈금(−20~+33.3)은 실측 분포(−43.6% ~ +107.4%)보다 훨씬 좁아
     # **219일 중 45%가 양끝에 포화**됐다(바닥 19% · 천장 26%). 가중치 2위(4.0) 지표가

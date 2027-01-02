@@ -203,15 +203,15 @@ describe("지표 묶음(update) 알림 문턱", () => {
   });
 
   it("예정된 건너뜀은 판정에 넘기지 않는다 — 아침에 안 도는 스텝의 마지막 성공이 안 덮인다", () => {
-    const skipped = ["kr_overnight", "dcinside", "news_sentiment"];
+    const skipped = ["kr_overnight", "news_sentiment"];
     const r = run(Object.fromEntries(skipped.map((id) => [id, "skipped"])), { verdict: "0\\n\\n" });
     assert.equal(r.status, 0, r.stdout);
     const passed = r.args.slice(11).map((a) => a.split("=")[0]);
     assert.equal(passed.length, names.length - skipped.length);
     // 개장 전 지금 값은 저녁 줄만 빠지고 '(아침)' 줄은 남는다.
     assert.deepEqual(passed.filter((n) => n.startsWith("fetch_kr_overnight.py")), ["fetch_kr_overnight.py (아침)"]);
-    for (const id of ["dcinside", "news_sentiment"]) assert.ok(!passed.includes(nameOf(id)), id);
-    assert.match(r.summary, /\| fetch_dcinside_stock\.py \| skipped \(예정된 건너뜀\) \|/);
+    assert.ok(!passed.includes(nameOf("news_sentiment")));
+    assert.match(r.summary, /\| fetch_news_sentiment\.py \| skipped \(예정된 건너뜀\) \|/);
   });
 
   it("실패했어도 판정이 0 이면 잡이 성공으로 끝난다 — 이슈가 안 열린다(#867 의 꼴)", () => {
